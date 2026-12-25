@@ -1,13 +1,15 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Backpack,
   Check,
   Crown,
+  Download,
   Edit3,
   FileText,
   Gift,
   HelpCircle,
   LogOut,
+  RefreshCw,
   ScrollText,
   Settings,
   Shield,
@@ -15,6 +17,16 @@ import {
   User,
   UserCog,
 } from 'lucide-react';
+import {
+  APP_BUILD,
+  APP_VERSION,
+  DEVELOPER_NAME,
+  ReleaseInfo,
+  checkLatestGithubRelease,
+  formatBytesMb,
+  readUpdateConfig,
+  writeUpdateConfig,
+} from '../../game/appUpdates';
 import {
   ACHIEVEMENT_DEFS,
   DashboardState,
@@ -72,6 +84,34 @@ export function ProfileDashboardModal({
   const [showHelp, setShowHelp] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [invFilter, setInvFilter] = useState<'all' | 'resources' | 'speedups' | 'scrolls' | 'equipment' | 'materials'>('all');
+  const [updCfg, setUpdCfg] = useState(() => readUpdateConfig());
+  const [repoDraft, setRepoDraft] = useState(() => readUpdateConfig().repo);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
+  const runUpdateCheck = useCallback(async (repoToCheck: string) => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    const res = await checkLatestGithubRelease(repoToCheck, APP_VERSION);
+    const nextCfg = { ...updCfg, repo: repoToCheck.trim(), lastCheckedAt: Date.now() };
+    setUpdCfg(nextCfg);
+    writeUpdateConfig(nextCfg);
+    if (res.ok) {
+      setReleaseInfo(res.release);
+    } else {
+      setReleaseInfo(null);
+      setUpdateError(res.error);
+    }
+    setCheckingUpdate(false);
+  }, [updCfg]);
+
+  useEffect(() => {
+    if (updCfg.autoCheck && updCfg.repo.trim()) {
+      void runUpdateCheck(updCfg.repo);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const vipInfo = getVipInfo(dash.vipPoints);
   const eqBonus = computeEquipmentBonuses(dash.equipped);
@@ -442,6 +482,118 @@ export function ProfileDashboardModal({
                     <strong className="text-[#ffe49c]">Quick Guide:</strong> Click your Ruler plaque anytime (inside Kingdom or on the World Map) to open Profile, VIP, Quests, Inventory, and Reports. Promo codes for Carvern Shop: <span className="font-mono-num text-[#fde047]">NEPAL2026</span>, <span className="font-mono-num text-[#fde047]">GURKHA100</span>, <span className="font-mono-num text-[#fde047]">TOWER50</span>.
                   </div>
                 )}
+
+                {/* Game Updates & Release APK Auto-Updater */}
+                <div className="ornate-card rounded-xl p-3 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Download className="w-4 h-4 text-[#fde047] shrink-0" />
+                      <div>
+                        <div className="font-display text-xs font-bold text-[#ffe49c]">
+                          Game Updates &amp; Android Release
+                        </div>
+                        <div className="text-[10px] text-[#c8b08a] font-mono-num">
+                          Installed: v{APP_VERSION}{APP_BUILD > 0 ? ` (#${APP_BUILD})` : ''} · Developed by {DEVELOPER_NAME}
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-1.5 text-[10.5px] text-[#e5cfa8] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={updCfg.autoCheck}
+                        onChange={(e) => {
+                          const next = { ...updCfg, autoCheck: e.target.checked };
+                          setUpdCfg(next);
+                          writeUpdateConfig(next);
+                        }}
+                        className="accent-[#f7d272]"
+                      />
+                      <span>Auto-check</span>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-1.5">
+                    <input
+                      type="text"
+                      value={repoDraft}
+                      onChange={(e) => setRepoDraft(e.target.value)}
+                      placeholder="owner/EMFRW2 (e.g. dinkar/EMFRW2)"
+                      aria-label="GitHub repository for updates"
+                      className="ornate-input flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-mono-num text-[#ffe49c] select-text"
+                    />
+                    <button
+                      type="button"
+                      disabled={checkingUpdate}
+                      onClick={() => { void runUpdateCheck(repoDraft); }}
+                      className="ornate-btn rounded-lg px-3 py-1.5 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                      <span>{checkingUpdate ? 'Checking...' : 'Check Update'}</span>
+                    </button>
+                  </div>
+
+                  {updateError && (
+                    <div className="text-[10.5px] text-[#fca5a5] leading-snug">
+                      {updateError}
+                    </div>
+                  )}
+
+                  {releaseInfo && (
+                    <div className="rounded-lg bg-[#140c07]/90 border border-[#d6a244]/40 p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono-num font-bold text-[#ffe49c]">
+                            {releaseInfo.tagName}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold ${
+                              releaseInfo.isNewer
+                                ? 'bg-[#854d0e] text-[#fef08a] border border-[#facc15]/60'
+                                : 'bg-[#14532d] text-[#86efac] border border-[#4ade80]/50'
+                            }`}
+                          >
+                            {releaseInfo.isNewer ? 'Update Available' : 'Up to Date'}
+                          </span>
+                          {releaseInfo.apkSizeBytes > 0 && (
+                            <span className="font-mono-num text-[10px] text-[#c8b08a]">
+                              {formatBytesMb(releaseInfo.apkSizeBytes)}
+                            </span>
+                          )}
+                        </div>
+                        {releaseInfo.publishedAt && (
+                          <div className="text-[10px] text-[#c8b08a] mt-0.5">
+                            Released {new Date(releaseInfo.publishedAt).toLocaleDateString()}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {releaseInfo.apkUrl ? (
+                          <a
+                            href={releaseInfo.apkUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            download
+                            className="ornate-btn-gold rounded-lg px-3 py-1.5 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download APK</span>
+                          </a>
+                        ) : (
+                          <a
+                            href={releaseInfo.htmlUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="ornate-btn rounded-lg px-3 py-1.5 text-[11px] font-bold whitespace-nowrap"
+                          >
+                            View Release
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}

@@ -11,17 +11,17 @@ Every new ruler account begins with:
 - **100** each of Level 1 T1 **Magar Infantry**, **Limbu Archers**, and **Thakuri Cavalry**
 - **Level 1** Royal Castle
 
-## Building the Android APK (`EMFRW2-debug.apk`)
+## Building & Auto-Updating the Android APK (`EMFRW2-debug.apk`)
 
-This repository includes a **Capacitor** setup (`capacitor.config.ts`) and an automated **GitHub Actions** workflow (`.github/workflows/build-android-apk.yml`):
+This repository includes a **Capacitor 9** setup (`capacitor.config.ts`) and an automated **GitHub Actions** workflow (`.github/workflows/build-android-apk.yml`) using GitHub's preinstalled Android SDK (Node 24 + Java 21):
 
 1. Push this project to your GitHub repository **`EMFRW2`**.
-2. Open the **Actions** tab in GitHub and wait for **Build Android APK (EMFRW2)** to finish (or click **Run workflow** manually).
-3. Under the finished workflow run, download **`EMFRW2-Android-APK`** and extract **`EMFRW2-debug.apk`**.
-4. Transfer `EMFRW2-debug.apk` to your Android device and install it (enable *Install unknown apps* if prompted).
+2. Open the **Actions** tab and wait for **Build & Release Android APK (EMFRW2)** to finish (or trigger **Run workflow**).
+3. Download **`EMFRW2-debug.apk`** directly from the repository's **Releases** page (or **Actions → EMFRW2-Android-APK** artifact).
+4. Inside the game's **Profile** dashboard, **Game Updates & Android Release** automatically checks the latest GitHub Release (`version.json` / `EMFRW2-debug.apk`) so players can download updates directly.
 
 ### Local Android Build (Optional)
-If you have Node.js 20+, Java 17+, and Android Studio installed locally:
+If you have Node.js 24+, Java 21+, and Android Studio installed locally:
 
 ```bash
 npm install

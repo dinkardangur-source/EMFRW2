@@ -1,4 +1,4 @@
-name: Build Android APK (EMFRW2)
+name: Build & Release Android APK (EMFRW2)
 
 on:
   push:
@@ -17,24 +17,36 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
-      - name: Set up Java 17 (Temurin)
+      - name: Set up Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Compute release version
+        id: ver
+        run: |
+          VERSION="1.0.${{ github.run_number }}"
+          TAG="v${VERSION}"
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "built_at=${BUILT_AT}" >> "$GITHUB_OUTPUT"
+          echo "Releasing ${TAG} for ${{ github.repository }}"
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
       - name: Build web assets (Vite)
+        env:
+          VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
+          VITE_APP_BUILD: ${{ github.run_number }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
 
       - name: Initialize & sync Capacitor Android project
@@ -44,13 +56,47 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure landscape fullscreen & WebGL-friendly Android manifest
+      - name: Configure preinstalled Android SDK & licenses
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "sdk.dir=${SDK_DIR}" > android/local.properties
+
+          SDKMGR="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMGR" ] && [ -x "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMGR="${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          COMPILE_SDK=$(grep -Eo "compileSdkVersion\s*=\s*[0-9]+" android/variables.gradle 2>/dev/null | grep -Eo "[0-9]+" || true)
+          if [ -z "$COMPILE_SDK" ]; then
+            COMPILE_SDK=$(grep -Eo "compileSdk\s*=\s*rootProject\.hasProperty[^:]*:\s*[0-9]+" node_modules/@capacitor/android/capacitor/build.gradle 2>/dev/null | grep -Eo "[0-9]+$" || echo "37")
+          fi
+          echo "Detected compileSdk=${COMPILE_SDK}"
+
+          if [ -n "$SDKMGR" ]; then
+            set +o pipefail
+            yes | "$SDKMGR" --sdk_root="${SDK_DIR}" --licenses >/dev/null 2>&1 || true
+            set -o pipefail
+            "$SDKMGR" --sdk_root="${SDK_DIR}" "platform-tools" "platforms;android-${COMPILE_SDK}" >/dev/null 2>&1 || \
+              "$SDKMGR" --sdk_root="${SDK_DIR}" "platform-tools" "platforms;android-36" >/dev/null 2>&1 || true
+          else
+            echo "Warning: sdkmanager not found; continuing with preinstalled SDK at ${SDK_DIR}"
+          fi
+
+          echo "Installed platforms:"
+          ls -la "${SDK_DIR}/platforms" || true
+
+      - name: Configure landscape fullscreen, app name & permissions
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
-            sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape" android:hardwareAccelerated="true"/' "$MANIFEST"
+            if ! grep -q "screenOrientation" "$MANIFEST"; then
+              sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape" android:hardwareAccelerated="true"/' "$MANIFEST"
+            fi
             if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-              sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <application/' "$MANIFEST"
+              sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' "$MANIFEST"
             fi
           fi
           STRINGS="android/app/src/main/res/values/strings.xml"
@@ -72,12 +118,48 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Rename APK artifact
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk EMFRW2-debug.apk
+      - name: Package APK & auto-update version.json
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk EMFRW2-debug.apk
+          cat > version.json <<EOF
+          {
+            "appName": "EMFRW2 — Empire of the Rising Towers",
+            "developer": "Dinkar",
+            "version": "${{ steps.ver.outputs.version }}",
+            "tag": "${{ steps.ver.outputs.tag }}",
+            "build": ${{ github.run_number }},
+            "builtAt": "${{ steps.ver.outputs.built_at }}",
+            "repo": "${{ github.repository }}",
+            "apkFile": "EMFRW2-debug.apk",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/EMFRW2-debug.apk",
+            "releaseUrl": "https://github.com/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}",
+            "notes": "Automated EMFRW2 Android APK release build #${{ github.run_number }} — Developed by Dinkar."
+          }
+          EOF
+          cat version.json
 
-      - name: Upload EMFRW2 APK Artifact
+      - name: Upload EMFRW2 APK & version.json Artifact
         uses: actions/upload-artifact@v4
         with:
           name: EMFRW2-Android-APK
-          path: EMFRW2-debug.apk
+          path: |
+            EMFRW2-debug.apk
+            version.json
           retention-days: 90
+
+      - name: Publish GitHub Release (for in-game auto-update)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "EMFRW2 ${{ steps.ver.outputs.tag }} — Android APK"
+          body: |
+            ## Empire of the Rising Towers (EMFRW2) — ${{ steps.ver.outputs.tag }}
+            **Developed by Dinkar**
+
+            - Automated Android APK build `#${{ github.run_number }}`
+            - Download **`EMFRW2-debug.apk`** below to install or update on Android.
+            - Includes `version.json` for automatic update checks inside the **Profile** dashboard.
+          make_latest: true
+          files: |
+            EMFRW2-debug.apk
+            version.json
