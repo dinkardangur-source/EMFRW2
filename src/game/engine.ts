@@ -222,6 +222,14 @@ interface TroopEntity {
   phase: number;
 }
 
+interface EscortEntry {
+  type: TroopType;
+  mesh: THREE.Group;
+  localX: number;
+  localZ: number;
+  phase: number;
+}
+
 interface SquadEntity {
   id: number;
   order: TroopOrder;
@@ -235,6 +243,19 @@ interface SquadEntity {
   routeMarker: THREE.Mesh | null;
   etaEl: HTMLDivElement | null;
   routeColor: number;
+  /** Up to 12 visual representative troop IDs shown for solo/mixed marching formations. */
+  visualRepIds: Set<number>;
+  /** True when this squad is a gathering/mining convoy (or returning with mined cargo). */
+  isGatherConvoy: boolean;
+  convoyResType: ResourceKey | null;
+  /** 3D group holding 4 Thakuri Cavalry + 4 Magar Infantry + 4 Limbu Archers + Wooden Supply Cart. */
+  escortGroup: THREE.Group | null;
+  escortEntries: EscortEntry[];
+  cartBody: THREE.Group | null;
+  cartWheels: THREE.Object3D[];
+  cartCargoGroup: THREE.Group | null;
+  cartCargoLoaded: boolean;
+  cartWheelAngle: number;
 }
 
 interface GateSpawnItem {
@@ -984,6 +1005,7 @@ export class RealmEngine {
     // 100 of each Lv.1 T1 troop class start ready inside the Level 1 castle garrison (300 total)
     this.garrison = { ...STARTER_GARRISON };
     this.gateSpawnQueue = [];
+    this.squads.forEach((sq) => this.disposeSquadVisuals(sq));
     this.squads = [];
     this.resetKingdomDefaults();
 
@@ -1847,6 +1869,23 @@ export class RealmEngine {
     }
   }
 
+  private clearSquadEscort(sq: SquadEntity): void {
+    if (sq.escortGroup) {
+      this.troopGroup.remove(sq.escortGroup);
+      sq.escortGroup = null;
+    }
+    sq.escortEntries = [];
+    sq.cartBody = null;
+    sq.cartWheels = [];
+    sq.cartCargoGroup = null;
+    sq.cartCargoLoaded = false;
+  }
+
+  private disposeSquadVisuals(sq: SquadEntity): void {
+    this.clearSquadRouteLine(sq);
+    this.clearSquadEscort(sq);
+  }
+
   private updateRouteLineObj(
     existing: THREE.Line | null,
     existingColor: number,
@@ -1959,7 +1998,8 @@ export class RealmEngine {
       sq.etaEl.style.borderColor = `${hex}66`;
       const kmStr = (dist * WORLD_TILE_KM).toFixed(dist * WORLD_TILE_KM >= 1 ? 1 : 2);
       const etaLabel = etaSec >= 60 ? `${Math.floor(etaSec / 60)}m ${etaSec % 60}s` : `${etaSec}s`;
-      sq.etaEl.textContent = `${etaLabel} · ${kmStr} km`;
+      const suffix = sq.isGatherConvoy ? ' · Cart' : ` · ${sq.memberIds.length}`;
+      sq.etaEl.textContent = `${etaLabel} · ${kmStr} km${suffix}`;
 
       _projVec.set(
         (sq.anchorX + destX) * 0.5,
@@ -1991,23 +2031,288 @@ export class RealmEngine {
   private static readonly FORM_ROW_SPACING = 0.95;
 
   private getGridMetrics(count: number): { cols: number; rows: number } {
+    if (count === 12) return { cols: 4, rows: 3 };
     const cols = Math.min(10, Math.max(1, Math.min(count, Math.ceil(Math.sqrt(count * 1.4)))));
     const rows = Math.max(1, Math.ceil(count / cols));
     return { cols, rows };
   }
 
-  private assignGridSlots(members: TroopEntity[]): void {
+  /** Selects up to `maxCount` (12) balanced visual representative troops for solo or mixed marches. */
+  private selectSquadVisualRepIds(members: TroopEntity[], maxCount = 12): Set<number> {
+    const out = new Set<number>();
+    if (members.length <= maxCount) {
+      for (const tr of members) out.add(tr.id);
+      return out;
+    }
+    const buckets: Record<TroopType, TroopEntity[]> = {
+      magar: [],
+      limbu: [],
+      thakuri: [],
+    };
+    for (const tr of members) buckets[tr.type].push(tr);
+    const present = (['magar', 'limbu', 'thakuri'] as TroopType[]).filter((t) => buckets[t].length > 0);
+    if (present.length === 0) return out;
+
+    const baseShare = Math.floor(maxCount / present.length);
+    const taken: Record<TroopType, number> = { magar: 0, limbu: 0, thakuri: 0 };
+    let remaining = maxCount;
+
+    // Give each present class an equal share (12 solo, 6+6 two-class, 4+4+4 three-class)
+    for (const t of present) {
+      const n = Math.min(buckets[t].length, baseShare);
+      taken[t] = n;
+      remaining -= n;
+    }
+    // Fill any remaining slots if one class had fewer than its even share
+    let safety = 0;
+    while (remaining > 0 && safety++ < 24) {
+      let progressed = false;
+      for (const t of present) {
+        if (remaining <= 0) break;
+        if (taken[t] < buckets[t].length) {
+          taken[t]++;
+          remaining--;
+          progressed = true;
+        }
+      }
+      if (!progressed) break;
+    }
+
+    for (const t of present) {
+      for (let i = 0; i < taken[t]; i++) out.add(buckets[t][i].id);
+    }
+    return out;
+  }
+
+  /** Builds dynamic cargo props stacked inside the wooden resource cart bed. */
+  private populateCartCargo(group: THREE.Group, resType: ResourceKey | null, loaded: boolean): void {
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+    }
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.88 });
+    if (!loaded || !resType) {
+      // Outbound empty travel crate + coiled rope
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.42), woodMat);
+      crate.position.set(-0.18, 0.14, 0.08);
+      crate.castShadow = true;
+      group.add(crate);
+      return;
+    }
+
+    if (resType === 'food') {
+      const sackMat = new THREE.MeshStandardMaterial({ color: 0xdcb45c, roughness: 0.9 });
+      for (let i = 0; i < 4; i++) {
+        const sack = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), sackMat);
+        sack.scale.set(1.05, 0.78, 1.15);
+        sack.position.set((i % 2 === 0 ? -0.22 : 0.22), 0.18 + (i >= 2 ? 0.16 : 0), i < 2 ? -0.18 : 0.16);
+        sack.castShadow = true;
+        group.add(sack);
+      }
+    } else if (resType === 'wood') {
+      const logMat = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.9 });
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 3 - r; c++) {
+          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.12, 7), logMat);
+          log.rotation.x = Math.PI / 2;
+          log.position.set((c - (2 - r) * 0.5) * 0.24, 0.14 + r * 0.18, 0);
+          log.castShadow = true;
+          group.add(log);
+        }
+      }
+    } else if (resType === 'stone') {
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.92 });
+      const offsets: Array<[number, number, number]> = [
+        [-0.22, 0.16, -0.18],
+        [0.2, 0.18, -0.1],
+        [-0.1, 0.2, 0.2],
+        [0.18, 0.34, 0.04],
+      ];
+      for (const [ox, oy, oz] of offsets) {
+        const blk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), stoneMat);
+        blk.position.set(ox, oy, oz);
+        blk.castShadow = true;
+        group.add(blk);
+      }
+    } else if (resType === 'gold') {
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.78, roughness: 0.24, emissive: 0x6b4500, emissiveIntensity: 0.22 });
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 2; c++) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.42), goldMat);
+          bar.position.set(c === 0 ? -0.19 : 0.19, 0.12 + r * 0.17, r === 0 ? -0.14 : 0.12);
+          bar.castShadow = true;
+          group.add(bar);
+        }
+      }
+      const peak = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.34), goldMat);
+      peak.position.set(0, 0.44, 0);
+      group.add(peak);
+    } else {
+      // crystal
+      const cryMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.65, roughness: 0.15, metalness: 0.18 });
+      const spires: Array<[number, number, number, number]> = [
+        [0, 0.34, 0, 0.56],
+        [-0.24, 0.22, 0.16, 0.36],
+        [0.24, 0.24, -0.14, 0.38],
+        [-0.18, 0.2, -0.22, 0.3],
+      ];
+      for (const [cx, cy, cz, ch] of spires) {
+        const sp = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), cryMat);
+        sp.scale.set(0.85, ch / 0.32, 0.85);
+        sp.position.set(cx, cy, cz);
+        sp.rotation.set(cx * 0.4, cz * 0.8, -cx * 0.35);
+        group.add(sp);
+      }
+    }
+  }
+
+  /** Builds a 4 Cavalry + 4 Infantry + 4 Archers escort pulling a detailed 3D wooden resource cart. */
+  private ensureGatherEscort(sq: SquadEntity): void {
+    if (sq.escortGroup) return;
+    const g = new THREE.Group();
+    const entries: EscortEntry[] = [];
+
+    // 4 Thakuri Cavalry leading in front pulling harness
+    const cavXs = [-1.5, -0.5, 0.5, 1.5];
+    cavXs.forEach((lx, idx) => {
+      const m = this.models.createTroopMesh('thakuri');
+      m.position.set(lx, 0, 1.95);
+      g.add(m);
+      entries.push({ type: 'thakuri', mesh: m, localX: lx, localZ: 1.95, phase: idx * 0.85 });
+    });
+
+    // 4 Magar Infantry flanking & hauling cart shafts in middle
+    const infXs = [-1.35, -0.45, 0.45, 1.35];
+    infXs.forEach((lx, idx) => {
+      const m = this.models.createTroopMesh('magar');
+      m.position.set(lx, 0, 0.68);
+      g.add(m);
+      entries.push({ type: 'magar', mesh: m, localX: lx, localZ: 0.68, phase: idx * 0.9 + 0.4 });
+    });
+
+    // 4 Limbu Archers escorting & guarding behind the cart
+    const arcXs = [-1.35, -0.45, 0.45, 1.35];
+    arcXs.forEach((lx, idx) => {
+      const m = this.models.createTroopMesh('limbu');
+      m.position.set(lx, 0, -2.15);
+      g.add(m);
+      entries.push({ type: 'limbu', mesh: m, localX: lx, localZ: -2.15, phase: idx * 0.8 + 1.1 });
+    });
+
+    // Detailed 3D Wooden Supply Cart centered at z = -0.82
+    const cartBody = new THREE.Group();
+    cartBody.position.set(0, 0.42, -0.82);
+    const plankMat = new THREE.MeshStandardMaterial({ color: 0x7a4e26, roughness: 0.88 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x4b2f17, roughness: 0.9 });
+    const ironMat = new THREE.MeshStandardMaterial({ color: 0x3b4048, metalness: 0.65, roughness: 0.45 });
+    const ropeMat = new THREE.MeshStandardMaterial({ color: 0xc2a26c, roughness: 0.95 });
+
+    // Cart bed & slatted wooden rails
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.14, 1.48), plankMat);
+    bed.castShadow = true;
+    bed.receiveShadow = true;
+    cartBody.add(bed);
+
+    const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.34, 1.46), trimMat);
+    leftRail.position.set(-0.5, 0.22, 0);
+    leftRail.castShadow = true;
+    const rightRail = leftRail.clone();
+    rightRail.position.x = 0.5;
+    const backRail = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.34, 0.1), trimMat);
+    backRail.position.set(0, 0.22, -0.7);
+    const frontRail = backRail.clone();
+    frontRail.position.z = 0.7;
+    cartBody.add(leftRail, rightRail, backRail, frontRail);
+
+    // Pull shafts extending forward to the Infantry & Cavalry yoke
+    for (const sx of [-0.36, 0.36]) {
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 1.45), trimMat);
+      shaft.position.set(sx, 0.04, 1.32);
+      shaft.rotation.x = -0.04;
+      shaft.castShadow = true;
+      cartBody.add(shaft);
+
+      // Lead harness ropes reaching to the 4 Cavalry in front
+      const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.15, 4), ropeMat);
+      rope.rotation.x = Math.PI / 2;
+      rope.position.set(sx * 1.1, 0.1, 2.38);
+      cartBody.add(rope);
+    }
+
+    // Cross yoke bar in front of the Magar Infantry
+    const yoke = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.07, 0.08), trimMat);
+    yoke.position.set(0, 0.08, 1.92);
+    cartBody.add(yoke);
+
+    // Dynamic cargo pile container inside the cart bed
+    const cartCargoGroup = new THREE.Group();
+    cartCargoGroup.position.set(0, 0.08, 0);
+    this.populateCartCargo(cartCargoGroup, sq.convoyResType, false);
+    cartBody.add(cartCargoGroup);
+
+    // Two rotating spoked wooden wheels with iron rims
+    const wheels: THREE.Object3D[] = [];
+    for (const wx of [-0.62, 0.62]) {
+      const wheel = new THREE.Group();
+      wheel.position.set(wx, -0.06, -0.05);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.055, 7, 16), trimMat);
+      rim.rotation.y = Math.PI / 2;
+      rim.castShadow = true;
+      wheel.add(rim);
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.022, 6, 16), ironMat);
+      tire.rotation.y = Math.PI / 2;
+      wheel.add(tire);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.16, 8), ironMat);
+      hub.rotation.z = Math.PI / 2;
+      wheel.add(hub);
+      for (let sp = 0; sp < 6; sp++) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.72, 0.045), plankMat);
+        spoke.rotation.x = (sp * Math.PI) / 6;
+        wheel.add(spoke);
+      }
+      cartBody.add(wheel);
+      wheels.push(wheel);
+    }
+
+    g.add(cartBody);
+    g.position.set(sq.anchorX, 0, sq.anchorZ);
+    g.rotation.y = sq.heading;
+    this.troopGroup.add(g);
+
+    sq.escortGroup = g;
+    sq.escortEntries = entries;
+    sq.cartBody = cartBody;
+    sq.cartWheels = wheels;
+    sq.cartCargoGroup = cartCargoGroup;
+    sq.cartCargoLoaded = false;
+  }
+
+  private assignGridSlots(members: TroopEntity[], visualRepIds?: Set<number>): void {
     const count = members.length;
     if (count === 0) return;
-    // Place Infantry front ranks, Archers middle ranks, Cavalry rear ranks
-    members.sort((a, b) => RealmEngine.CLASS_RANK[a.type] - RealmEngine.CLASS_RANK[b.type] || a.id - b.id);
-    const { cols, rows } = this.getGridMetrics(count);
-    for (let i = 0; i < count; i++) {
+    // Place visible representative troops in a tight formation grid (Infantry front, Archers middle, Cavalry rear)
+    const slotted =
+      visualRepIds && visualRepIds.size > 0
+        ? members.filter((m) => visualRepIds.has(m.id))
+        : members;
+    if (visualRepIds && visualRepIds.size > 0) {
+      for (const m of members) {
+        if (!visualRepIds.has(m.id)) {
+          m.formLocalX = 0;
+          m.formLocalZ = 0;
+        }
+      }
+    }
+    const visCount = slotted.length;
+    if (visCount === 0) return;
+    slotted.sort((a, b) => RealmEngine.CLASS_RANK[a.type] - RealmEngine.CLASS_RANK[b.type] || a.id - b.id);
+    const { cols, rows } = this.getGridMetrics(visCount);
+    for (let i = 0; i < visCount; i++) {
       const row = Math.floor(i / cols);
       const col = i % cols;
-      const inRow = row === rows - 1 ? count - row * cols : cols;
-      members[i].formLocalX = (col - (inRow - 1) / 2) * RealmEngine.FORM_COL_SPACING;
-      members[i].formLocalZ = -(row - (rows - 1) / 2) * RealmEngine.FORM_ROW_SPACING;
+      const inRow = row === rows - 1 ? visCount - row * cols : cols;
+      slotted[i].formLocalX = (col - (inRow - 1) / 2) * RealmEngine.FORM_COL_SPACING;
+      slotted[i].formLocalZ = -(row - (rows - 1) / 2) * RealmEngine.FORM_ROW_SPACING;
     }
   }
 
@@ -2041,7 +2346,7 @@ export class RealmEngine {
       const idx = sq.memberIds.indexOf(tr.id);
       if (idx >= 0) sq.memberIds.splice(idx, 1);
       if (sq.memberIds.length === 0) {
-        this.clearSquadRouteLine(sq);
+        this.disposeSquadVisuals(sq);
         const si = this.squads.indexOf(sq);
         if (si >= 0) this.squads.splice(si, 1);
       }
@@ -2062,7 +2367,10 @@ export class RealmEngine {
       tr.order = order;
       tr.pendingAtk = null;
     }
-    this.assignGridSlots(members);
+    const isGatherConvoy = order.kind === 'gather';
+    const convoyResType: ResourceKey | null = order.kind === 'gather' ? order.resType : null;
+    const visualRepIds = isGatherConvoy ? new Set<number>() : this.selectSquadVisualRepIds(members, 12);
+    this.assignGridSlots(members, isGatherConvoy ? undefined : visualRepIds);
     let ax = anchorOverride ? anchorOverride.x : 0;
     let az = anchorOverride ? anchorOverride.z : 0;
     if (!anchorOverride && members.length > 0) {
@@ -2087,10 +2395,28 @@ export class RealmEngine {
       routeMarker: null,
       etaEl: null,
       routeColor: 0x5eead4,
+      visualRepIds,
+      isGatherConvoy,
+      convoyResType,
+      escortGroup: null,
+      escortEntries: [],
+      cartBody: null,
+      cartWheels: [],
+      cartCargoGroup: null,
+      cartCargoLoaded: false,
+      cartWheelAngle: 0,
     };
     for (const tr of members) {
       tr.squadId = sq.id;
       tr.phase = 0;
+      if (isGatherConvoy) {
+        tr.mesh.visible = false;
+      } else {
+        tr.mesh.visible = sq.visualRepIds.has(tr.id);
+      }
+    }
+    if (isGatherConvoy) {
+      this.ensureGatherEscort(sq);
     }
     this.squads.push(sq);
     return sq;
@@ -2276,6 +2602,18 @@ export class RealmEngine {
     cz /= members.length;
     const gate = this.getNearestCitadelGate(cx, cz);
     const sq = this.createSquadForMembers(members, { kind: 'return' }, gate.x, gate.z, { x: cx, z: cz });
+    const carriedMember = members.find((tr) => tr.carryAmount > 0 && tr.carryType);
+    if (carriedMember && carriedMember.carryType) {
+      sq.isGatherConvoy = true;
+      sq.convoyResType = carriedMember.carryType;
+      sq.visualRepIds = new Set<number>();
+      for (const tr of members) tr.mesh.visible = false;
+      this.ensureGatherEscort(sq);
+      if (sq.cartCargoGroup) {
+        this.populateCartCargo(sq.cartCargoGroup, sq.convoyResType, true);
+        sq.cartCargoLoaded = true;
+      }
+    }
     const hasLoot = members.some((tr) => tr.carryAmount > 0);
     this.updateSquadRouteLine(sq, gate.x, gate.z, hasLoot ? 0xfbbf24 : 0x5eead4);
   }
@@ -5291,11 +5629,16 @@ export class RealmEngine {
         if (t && t.squadId === sq.id) members.push(t);
       }
       if (members.length === 0) {
-        this.clearSquadRouteLine(sq);
+        this.disposeSquadVisuals(sq);
         this.squads.splice(i, 1);
         continue;
       }
+      const prevLen = sq.memberIds.length;
       sq.memberIds = members.map((m) => m.id);
+      if (!sq.isGatherConvoy && prevLen !== sq.memberIds.length) {
+        sq.visualRepIds = this.selectSquadVisualRepIds(members, 12);
+        this.assignGridSlots(members, sq.visualRepIds);
+      }
       squadById.set(sq.id, sq);
 
       let destX = sq.anchorX;
@@ -5312,7 +5655,7 @@ export class RealmEngine {
           for (const tr of members) { ax += tr.x; az += tr.z; }
           sq.anchorX = ax / members.length;
           sq.anchorZ = az / members.length;
-          this.assignGridSlots(members);
+          this.assignGridSlots(members, sq.isGatherConvoy ? undefined : sq.visualRepIds);
           const gate = this.getNearestCitadelGate(sq.anchorX, sq.anchorZ);
           sq.order = { kind: 'return' };
           sq.heading = Math.atan2(gate.x - sq.anchorX, gate.z - sq.anchorZ);
@@ -5339,7 +5682,7 @@ export class RealmEngine {
           for (const tr of members) { ax += tr.x; az += tr.z; }
           sq.anchorX = ax / members.length;
           sq.anchorZ = az / members.length;
-          this.assignGridSlots(members);
+          this.assignGridSlots(members, sq.isGatherConvoy ? undefined : sq.visualRepIds);
           const gate = this.getNearestCitadelGate(sq.anchorX, sq.anchorZ);
           sq.order = { kind: 'return' };
           sq.heading = Math.atan2(gate.x - sq.anchorX, gate.z - sq.anchorZ);
@@ -5372,7 +5715,7 @@ export class RealmEngine {
           for (const tr of members) { ax += tr.x; az += tr.z; }
           sq.anchorX = ax / members.length;
           sq.anchorZ = az / members.length;
-          this.assignGridSlots(members);
+          this.assignGridSlots(members, sq.isGatherConvoy ? undefined : sq.visualRepIds);
           const gate = this.getNearestCitadelGate(sq.anchorX, sq.anchorZ);
           sq.order = { kind: 'return' };
           sq.heading = Math.atan2(gate.x - sq.anchorX, gate.z - sq.anchorZ);
@@ -5455,12 +5798,65 @@ export class RealmEngine {
             return Math.hypot(slot.x - tr.x, slot.z - tr.z) < 0.3;
           });
           if (allSettled) {
+            this.disposeSquadVisuals(sq);
             for (const tr of members) {
               tr.order = { kind: 'idle' };
               tr.squadId = null;
+              tr.mesh.visible = true;
             }
             this.squads.splice(i, 1);
             squadById.delete(sq.id);
+          }
+        }
+      }
+
+      // Sync 4 Cavalry + 4 Infantry + 4 Archers & animated Wooden Resource Cart convoy
+      if (sq.isGatherConvoy && sq.escortGroup) {
+        sq.escortGroup.visible = true;
+        sq.escortGroup.position.set(sq.anchorX, 0, sq.anchorZ);
+        sq.escortGroup.rotation.y = sq.heading;
+        const shouldLoad = sq.order.kind === 'return' && members.some((m) => m.carryAmount > 0);
+        if (shouldLoad !== sq.cartCargoLoaded && sq.cartCargoGroup) {
+          this.populateCartCargo(sq.cartCargoGroup, sq.convoyResType, shouldLoad);
+          sq.cartCargoLoaded = shouldLoad;
+        }
+        if (sq.advancing) {
+          sq.cartWheelAngle += (sqSpeed * dt) / 0.36;
+        }
+        for (const w of sq.cartWheels) w.rotation.x = sq.cartWheelAngle;
+        if (sq.cartBody) {
+          sq.cartBody.position.y = sq.advancing ? 0.42 + Math.abs(Math.sin(sq.phase * 0.7)) * 0.045 : 0.42;
+          sq.cartBody.rotation.z = sq.advancing ? Math.sin(sq.phase * 0.45) * 0.025 : 0;
+        }
+        const escortGathering = sq.order.kind === 'gather' && !sq.advancing;
+        for (const ent of sq.escortEntries) {
+          if (ent.type === 'magar') {
+            const rig = ent.mesh.userData.magarRig as MagarRigRefs | undefined;
+            if (rig) {
+              updateMagarRigPose(rig, escortGathering ? 'mine' : sq.advancing ? 'walk' : 'idle', this.time + ent.phase, dt, {
+                strideAngle: sq.phase + ent.phase * 0.15,
+                mineProgress: (this.time * 0.85 + ent.phase) % 1,
+                enableSlashVfx: false,
+              });
+            }
+          } else if (ent.type === 'limbu') {
+            const rig = ent.mesh.userData.limbuRig as LimbuRigRefs | undefined;
+            if (rig) {
+              updateLimbuRigPose(rig, escortGathering ? 'mine' : sq.advancing ? 'walk' : 'idle', this.time + ent.phase, dt, {
+                strideAngle: sq.phase + ent.phase * 0.15,
+                mineProgress: (this.time * 0.85 + ent.phase) % 1,
+                enableArrowVfx: false,
+              });
+            }
+          } else {
+            const rig = ent.mesh.userData.thakuriRig as ThakuriRigRefs | undefined;
+            if (rig) {
+              updateThakuriRigPose(rig, escortGathering ? 'mine' : sq.advancing ? 'walk' : 'idle', this.time + ent.phase, dt, {
+                strideAngle: sq.phase + ent.phase * 0.15,
+                mineProgress: (this.time * 0.85 + ent.phase) % 1,
+                enableSlashVfx: false,
+              });
+            }
           }
         }
       }
@@ -5821,9 +6217,11 @@ export class RealmEngine {
         else marchInfantry = true;
       }
 
+      const isVisRep = !sq ? true : (!sq.isGatherConvoy && sq.visualRepIds.has(tr.id));
+      tr.mesh.visible = isVisRep;
       tr.mesh.position.set(tr.x, 0, tr.z);
 
-      const scr = !inKingdom ? this.projectToScreen(tr.x, tr.type === 'thakuri' ? 1.85 : 1.35, tr.z) : null;
+      const scr = !inKingdom && isVisRep ? this.projectToScreen(tr.x, tr.type === 'thakuri' ? 1.85 : 1.35, tr.z) : null;
       if (scr && Math.hypot(tr.x - this.camTarget.x, tr.z - this.camTarget.z) < 42 && (tr.hp < tr.maxHp || tr.selected)) {
         tr.hpEl.style.display = 'block';
         tr.hpEl.style.left = `${scr.x}px`;
@@ -6065,7 +6463,7 @@ export class RealmEngine {
     this.cleanupListeners = [];
     this.saveGameNow(false);
 
-    this.squads.forEach((sq) => this.clearSquadRouteLine(sq));
+    this.squads.forEach((sq) => this.disposeSquadVisuals(sq));
     this.monsters.forEach((m) => m.hpEl.remove());
     this.troops.forEach((t) => {
       this.clearRouteLine(t);

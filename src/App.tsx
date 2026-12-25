@@ -1383,13 +1383,6 @@ export default function App() {
           <TopBar
             snap={snap}
             engine={engineRef.current}
-            showDashboard={showDashboard}
-            onToggleDashboard={() => {
-              const next = !showDashboard;
-              closeAllOverlays();
-              setDashboardTab('functions');
-              setShowDashboard(next);
-            }}
             onOpenRanking={() => {
               const next = !showRanking;
               closeAllOverlays();
@@ -1496,13 +1489,13 @@ export default function App() {
             />
           )}
 
-          {/* Bottom-left Quick Dock: Search, Chat, Bookmarks & World Atlas (compact mobile-landscape row) */}
+          {/* Left-Side Compact Vertical Quick Dock: Search, Chat, Bookmarks & Atlas (icon up, text down) */}
           <nav
             aria-label="World utilities"
-            className="fixed z-20 flex flex-row items-center gap-1"
+            className="fixed z-20 flex flex-col items-stretch gap-1"
             style={{
               left: 'max(8px, env(safe-area-inset-left))',
-              bottom: 'max(8px, env(safe-area-inset-bottom))',
+              bottom: 'calc(max(6px, env(safe-area-inset-bottom)) + 52px)',
             }}
           >
             <button
@@ -1513,14 +1506,15 @@ export default function App() {
                 closeAllOverlays();
                 setShowSearch(next);
               }}
-              className={`rounded-lg p-1.5 flex items-center justify-center cursor-pointer ${
+              className={`rounded-lg px-1 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
                 showSearch ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Search world map"
               aria-pressed={showSearch}
               title="Search resources, monsters, shrines & Congress (F)"
             >
-              <FantasyIcon name="map" size={22} />
+              <FantasyIcon name="map" size={18} />
+              <span className="text-[8.5px] font-bold text-[#ffe49c]">Search</span>
             </button>
 
             <button
@@ -1531,16 +1525,17 @@ export default function App() {
                 closeAllOverlays();
                 setShowChat(next);
               }}
-              className={`rounded-lg p-1.5 flex items-center gap-1 cursor-pointer ${
+              className={`relative rounded-lg px-1 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
                 showChat ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open chat"
               aria-pressed={showChat}
               title="Alliance & World Chat (C)"
             >
-              <FantasyIcon name="alliance" size={22} />
+              <FantasyIcon name="alliance" size={18} />
+              <span className="text-[8.5px] font-bold text-[#ffe49c]">Chat</span>
               {!showChat && unreadChat > 0 && (
-                <span className="font-mono-num text-[9.5px] font-bold text-[#f7d272]">
+                <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#b45309] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-[#fef08a] flex items-center justify-center">
                   {unreadChat > 9 ? '9+' : unreadChat}
                 </span>
               )}
@@ -1554,16 +1549,17 @@ export default function App() {
                 closeAllOverlays();
                 setShowBookmarks(next);
               }}
-              className={`rounded-lg p-1.5 flex items-center gap-1 cursor-pointer ${
+              className={`relative rounded-lg px-1 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
                 showBookmarks ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open bookmarks"
               aria-pressed={showBookmarks}
               title="Saved Monster, Building, Resource & Shrine Bookmarks (B)"
             >
-              <Bookmark className="w-[19px] h-[19px] text-[#ffe49c] drop-shadow-[0_2px_3px_rgba(0,0,0,0.75)]" />
+              <Bookmark className="w-[17px] h-[17px] text-[#ffe49c] drop-shadow-[0_2px_3px_rgba(0,0,0,0.75)]" />
+              <span className="text-[8.5px] font-bold text-[#ffe49c]">Marks</span>
               {bookmarks.length > 0 && (
-                <span className="font-mono-num text-[9.5px] font-bold text-[#f7d272]">
+                <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#1e3a8a] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-[#bfdbfe] flex items-center justify-center">
                   {bookmarks.length}
                 </span>
               )}
@@ -1577,24 +1573,25 @@ export default function App() {
                 closeAllOverlays();
                 setShowWorldAtlas(next);
               }}
-              className={`rounded-lg p-1.5 flex items-center justify-center cursor-pointer ${
+              className={`rounded-lg px-1 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
                 showWorldAtlas ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open world shrines and Congress map"
               aria-pressed={showWorldAtlas}
               title="World Atlas — Shrines (250+ km apart) & Center Congress (M)"
             >
-              <FantasyIcon name="world_map" size={22} />
+              <FantasyIcon name="world_map" size={18} />
+              <span className="text-[8.5px] font-bold text-[#ffe49c]">Atlas</span>
             </button>
           </nav>
 
-          {/* Bottom-right Mainland Dock: Quest, Inventory & Report (compact mobile-landscape row) */}
+          {/* Bottom-right Mainland Dock: Quest, Inventory & Report (compact icon-up, text-down row) */}
           <nav
             aria-label="Quest, Inventory and Report"
-            className="fixed z-20 flex flex-row items-center gap-1"
+            className="fixed z-20 flex flex-row items-center gap-1 hud-surface rounded-xl px-1.5 py-1"
             style={{
               right: 'max(8px, env(safe-area-inset-right))',
-              bottom: 'max(8px, env(safe-area-inset-bottom))',
+              bottom: 'max(6px, env(safe-area-inset-bottom))',
             }}
           >
             <button
@@ -1603,16 +1600,16 @@ export default function App() {
                 sfx.init();
                 openModal('profile', 'quest');
               }}
-              className={`relative rounded-lg px-1.5 py-1.5 sm:px-2 flex items-center gap-1 cursor-pointer ${
+              className={`relative rounded-lg px-1.5 py-1 min-w-[44px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
                 activeModal === 'profile' && profileInitialTab === 'quest' ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open Quests"
               title="Quests"
             >
-              <FantasyIcon name="quests" size={21} />
-              <span className="hidden md:inline text-[11px] font-bold text-[#ffe49c]">Quest</span>
+              <FantasyIcon name="quests" size={18} />
+              <span className="text-[8.5px] font-bold text-[#ffe49c]">Quest</span>
               {snap.claimableQuestsCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-full bg-[#16a34a] border border-[#ffe49c] font-mono-num text-[8.5px] font-bold text-white flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#16a34a] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-white flex items-center justify-center">
                   {snap.claimableQuestsCount > 9 ? '9+' : snap.claimableQuestsCount}
                 </span>
               )}
@@ -1624,14 +1621,14 @@ export default function App() {
                 sfx.init();
                 openModal('profile', 'inventory');
               }}
-              className={`relative rounded-lg px-1.5 py-1.5 sm:px-2 flex items-center gap-1 cursor-pointer ${
+              className={`relative rounded-lg px-1.5 py-1 min-w-[48px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
                 activeModal === 'profile' && profileInitialTab === 'inventory' ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open Inventory"
               title="Inventory"
             >
-              <Backpack className="w-[19px] h-[19px] text-[#fde68a] drop-shadow-[0_2px_3px_rgba(0,0,0,0.75)] shrink-0" />
-              <span className="hidden md:inline text-[11px] font-bold text-[#ffe49c]">Inventory</span>
+              <Backpack className="w-[17px] h-[17px] text-[#fde68a] drop-shadow-[0_2px_3px_rgba(0,0,0,0.75)] shrink-0" />
+              <span className="text-[8.5px] font-bold text-[#ffe49c]">Inventory</span>
             </button>
 
             <button
@@ -1640,16 +1637,16 @@ export default function App() {
                 sfx.init();
                 openModal('profile', 'report');
               }}
-              className={`relative rounded-lg px-1.5 py-1.5 sm:px-2 flex items-center gap-1 cursor-pointer ${
+              className={`relative rounded-lg px-1.5 py-1 min-w-[44px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
                 activeModal === 'profile' && profileInitialTab === 'report' ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open Reports"
               title="Reports & Royal Mail"
             >
-              <FantasyIcon name="mail" size={21} />
-              <span className="hidden md:inline text-[11px] font-bold text-[#ffe49c]">Report</span>
+              <FantasyIcon name="mail" size={18} />
+              <span className="text-[8.5px] font-bold text-[#ffe49c]">Report</span>
               {unreadMailCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-full bg-[#0284c7] border border-[#ffe49c] font-mono-num text-[8.5px] font-bold text-white flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#0284c7] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-white flex items-center justify-center">
                   {unreadMailCount > 9 ? '9+' : unreadMailCount}
                 </span>
               )}

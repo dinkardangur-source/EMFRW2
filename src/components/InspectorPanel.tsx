@@ -276,7 +276,7 @@ export function InspectorPanel({
       : false;
 
   return (
-    <section className="fixed left-14 bottom-[116px] sm:left-3 sm:bottom-[64px] z-20 w-[280px] max-w-[calc(100vw-68px)] sm:max-w-[calc(100vw-24px)] max-h-[calc(100vh-280px)] sm:max-h-[calc(100vh-220px)] overflow-y-auto hud-surface rounded-lg p-3 flex flex-col gap-2.5">
+    <section className="fixed left-[60px] bottom-[56px] z-20 w-[264px] max-w-[calc(100vw-72px)] max-h-[calc(100dvh-160px)] overflow-y-auto hud-surface rounded-lg p-3 flex flex-col gap-2.5">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-[#ffe49c] leading-tight truncate font-display">

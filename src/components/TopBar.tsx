@@ -1,29 +1,19 @@
 import {
-  CloudRain,
-  CloudSnow,
   Crown,
-  Grid3x3,
-  Home,
-  LayoutDashboard,
   LogOut,
-  Moon,
   Plus,
-  Sun,
-  Sunrise,
   Tag,
 } from 'lucide-react';
 import { sfx } from '../game/audio';
 import { fmtCompact } from '../game/dashboardSystems';
 import { RealmEngine } from '../game/engine';
-import { GameSnapshot, ResourceKey, TIME_MODES } from '../game/types';
+import { GameSnapshot, ResourceKey } from '../game/types';
 import { FantasyIcon } from './FantasyIcon';
 import { BuildingModalId } from './KingdomPanel';
 
 interface TopBarProps {
   snap: GameSnapshot;
   engine: RealmEngine;
-  showDashboard: boolean;
-  onToggleDashboard: () => void;
   onOpenRanking: () => void;
   onOpenRewards: () => void;
   rewardsReadyCount: number;
@@ -64,8 +54,6 @@ function fmtRate(v?: number): string {
 export function TopBar({
   snap,
   engine,
-  showDashboard,
-  onToggleDashboard,
   onOpenRanking,
   onOpenRewards,
   rewardsReadyCount,
@@ -78,24 +66,6 @@ export function TopBar({
   onOpenModal,
   onSignOff,
 }: TopBarProps) {
-  const timeIcon =
-    TIME_MODES[snap.timeModeIdx].id === 'day' ? (
-      <Sun className="w-3.5 h-3.5 text-amber-300" />
-    ) : TIME_MODES[snap.timeModeIdx].id === 'dusk' ? (
-      <Sunrise className="w-3.5 h-3.5 text-orange-300" />
-    ) : (
-      <Moon className="w-3.5 h-3.5 text-sky-300" />
-    );
-
-  const weatherIcon =
-    snap.weather === 'rain' ? (
-      <CloudRain className="w-3.5 h-3.5 text-sky-300" />
-    ) : snap.weather === 'snow' ? (
-      <CloudSnow className="w-3.5 h-3.5 text-slate-100" />
-    ) : (
-      <Sun className="w-3.5 h-3.5 text-[#f7d272]" />
-    );
-
   const inKingdom = snap.viewMode === 'kingdom';
 
   return (
@@ -203,148 +173,94 @@ export function TopBar({
         </div>
       </div>
 
-      {/* ROW 2: Compact Left Action & Mainland Utility Bar (clears Top-Right Resources & World Minimap!) */}
+      {/* Bottom Action & Utility Bar (icon-up, text-down compact tiles organized downward) */}
       <div
-        className={`flex items-center gap-1 overflow-x-auto dock-scroll pointer-events-auto pb-0.5 ${
-          inKingdom ? 'max-w-full' : 'max-w-[calc(100vw-116px)] sm:max-w-[calc(100vw-128px)]'
-        }`}
+        className="fixed z-20 flex items-center gap-1 overflow-x-auto dock-scroll pointer-events-auto hud-surface rounded-xl px-1.5 py-1"
+        style={{
+          bottom: 'max(6px, env(safe-area-inset-bottom))',
+          left: 'max(8px, env(safe-area-inset-left))',
+          maxWidth: 'calc(100vw - 190px - env(safe-area-inset-left) - env(safe-area-inset-right))',
+        }}
       >
         <button
           type="button"
           onClick={() => { sfx.init(); engine.toggleViewMode(); }}
-          className={`rounded-lg px-2.5 py-1 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`rounded-lg px-1.5 py-1 min-w-[44px] flex flex-col items-center justify-center gap-0.5 leading-none whitespace-nowrap shrink-0 cursor-pointer ${
             inKingdom ? 'ornate-btn-active' : 'ornate-btn'
           }`}
           title="Switch between Kingdom Courtyard and World Map (K)"
         >
           <FantasyIcon name={inKingdom ? 'world_map' : 'kingdom'} size={18} />
-          <span>{inKingdom ? 'World Map' : 'Kingdom'}</span>
+          <span className="text-[8.5px] font-bold text-[#ffe49c]">{inKingdom ? 'World' : 'Kingdom'}</span>
         </button>
 
         {!inKingdom && (
           <button
             type="button"
             onClick={() => { sfx.init(); engine.spawnMonsterWave(); }}
-            className="ornate-btn-danger rounded-lg px-2.5 py-1 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="ornate-btn-danger rounded-lg px-1.5 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none whitespace-nowrap shrink-0 cursor-pointer"
             title="Spawn Battle Monster Wave"
           >
             <FantasyIcon name="battle" size={18} />
-            <span>Battle</span>
+            <span className="text-[8.5px] font-bold">Battle</span>
           </button>
         )}
 
         <button
           type="button"
           onClick={() => { sfx.init(); onOpenRanking(); }}
-          className="ornate-btn rounded-lg px-2 py-1 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+          className="ornate-btn rounded-lg px-1.5 py-1 min-w-[40px] flex flex-col items-center justify-center gap-0.5 leading-none whitespace-nowrap shrink-0 cursor-pointer"
           title="Open Kingdom Rankings"
         >
           <FantasyIcon name="ranking" size={18} />
-          <span className="hidden sm:inline">Ranking</span>
+          <span className="text-[8.5px] font-bold text-[#f7ebd1]">Rank</span>
         </button>
 
         <button
           type="button"
           onClick={() => { sfx.init(); onOpenRewards(); }}
-          className="ornate-btn rounded-lg px-2 py-1 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+          className="relative ornate-btn rounded-lg px-1.5 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none whitespace-nowrap shrink-0 cursor-pointer"
           title="Open Royal Rewards & Tribute Chests"
         >
           <FantasyIcon name="rewards" size={18} />
-          <span className="hidden sm:inline">Rewards</span>
+          <span className="text-[8.5px] font-bold text-[#f7ebd1]">Reward</span>
           {rewardsReadyCount > 0 && (
-            <span className="font-mono-num text-[10px] font-bold text-[#f7d272]">
+            <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#b45309] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-[#fef08a] flex items-center justify-center">
               {rewardsReadyCount}
             </span>
           )}
         </button>
 
-        {/* Army & Combat Quick-Read Chip */}
+        {/* Army & Combat Quick-Read Chip (compact stacked) */}
         <div
-          className="hidden md:flex hud-surface rounded-lg px-2 py-1 items-center gap-2 text-[11px] shrink-0"
+          className="hud-surface rounded-lg px-1.5 py-1 flex items-center gap-1.5 text-[8.5px] leading-none shrink-0"
           title={`Citadel Lv.${snap.citadelLevel} · Inside: ${snap.garrison.magar} Magar · ${snap.garrison.limbu} Limbu · ${snap.garrison.thakuri} Thakuri | March Limit: ${snap.marchLimit} | Shrines C:${snap.shrineBuffs.capturedC} B:${snap.shrineBuffs.capturedB} A:${snap.shrineBuffs.capturedA}`}
         >
-          <span className="flex items-center gap-1 whitespace-nowrap font-mono-num text-[#f7ebd1]">
+          <span className="flex flex-col items-center justify-center gap-0.5 whitespace-nowrap font-mono-num text-[#f7ebd1]">
             <FantasyIcon name="troops" size={15} />
-            {snap.troopCount}/{snap.garrisonCapacity}
+            <span>{snap.troopCount}/{snap.garrisonCapacity}</span>
           </span>
-          <span className="text-[#d6a244]/40" aria-hidden="true">·</span>
-          <span className="flex items-center gap-1 whitespace-nowrap font-mono-num text-[#fca5a5]">
+          <span className="h-5 w-px bg-[#d6a244]/30" aria-hidden="true" />
+          <span className="flex flex-col items-center justify-center gap-0.5 whitespace-nowrap font-mono-num text-[#fca5a5]">
             <FantasyIcon name="monster" size={15} />
-            {snap.kills}
+            <span>{snap.kills}</span>
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => { sfx.init(); onToggleDashboard(); }}
-          className={`rounded-lg px-2 py-1.5 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
-            showDashboard ? 'ornate-btn-active' : 'ornate-btn'
-          }`}
-          title="Open Function Dashboard"
-          aria-label="Dashboard"
-        >
-          <LayoutDashboard className="w-3.5 h-3.5 text-[#f7d272]" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            sfx.init();
-            if (inKingdom) engine.centerKingdomView();
-            else engine.focusOwnCitadel();
-          }}
-          className="ornate-btn rounded-lg px-2 py-1.5 text-xs flex items-center whitespace-nowrap shrink-0 cursor-pointer"
-          title={inKingdom ? 'Center Kingdom Courtyard (H)' : 'Center on Citadel (H)'}
-          aria-label={inKingdom ? 'Center Courtyard' : 'Center on Citadel'}
-        >
-          <Home className="w-3.5 h-3.5 text-[#f7d272]" />
-        </button>
-
-        {!inKingdom ? (
-          <button
-            type="button"
-            onClick={() => { sfx.init(); engine.toggleGrid(); }}
-            className={`rounded-lg px-2 py-1.5 text-xs flex items-center whitespace-nowrap shrink-0 cursor-pointer ${
-              snap.showGrid ? 'ornate-btn-active' : 'ornate-btn'
-            }`}
-            title="Toggle Tile Grid (G)"
-            aria-label="Toggle Tile Grid"
-          >
-            <Grid3x3 className="w-3.5 h-3.5" />
-          </button>
-        ) : (
+        {inKingdom && (
           <button
             type="button"
             onClick={() => { sfx.init(); engine.toggleKingdomLabels(); }}
-            className={`rounded-lg px-2 py-1.5 text-xs flex items-center whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`rounded-lg px-1.5 py-1 min-w-[38px] flex flex-col items-center justify-center gap-0.5 leading-none whitespace-nowrap shrink-0 cursor-pointer ${
               snap.showKingdomLabels ? 'ornate-btn-active' : 'ornate-btn'
             }`}
             title="Toggle Kingdom Building Labels"
             aria-label="Toggle Labels"
           >
-            <Tag className="w-3.5 h-3.5" />
+            <Tag className="w-[17px] h-[17px]" />
+            <span className="text-[8.5px] font-bold text-[#f7ebd1]">Labels</span>
           </button>
         )}
-
-        <button
-          type="button"
-          onClick={() => { sfx.init(); engine.cycleTimeMode(); }}
-          className="ornate-btn rounded-lg px-2 py-1.5 text-xs flex items-center whitespace-nowrap shrink-0 cursor-pointer"
-          title={`Lighting: ${TIME_MODES[snap.timeModeIdx].label} (N)`}
-          aria-label="Cycle Lighting"
-        >
-          {timeIcon}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { sfx.init(); engine.cycleWeather(); }}
-          className="ornate-btn rounded-lg px-2 py-1.5 text-xs flex items-center whitespace-nowrap shrink-0 cursor-pointer"
-          title={`Weather: ${snap.weather}`}
-          aria-label="Cycle Weather"
-        >
-          {weatherIcon}
-        </button>
       </div>
     </header>
   );

@@ -80,7 +80,7 @@ export function BuildDock({ snap, onGoToCitadel }: BuildDockProps) {
   return (
     <div
       className="fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 pointer-events-none"
-      style={{ bottom: 'max(8px, env(safe-area-inset-bottom))' }}
+      style={{ bottom: 'calc(max(6px, env(safe-area-inset-bottom)) + 54px)' }}
     >
       {showReadoutBar && (
         <div
