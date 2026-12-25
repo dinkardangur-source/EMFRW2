@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Backpack,
   Check,
+  CheckCheck,
   Crown,
   Download,
   Edit3,
@@ -9,13 +10,17 @@ import {
   Gift,
   HelpCircle,
   LogOut,
+  MapPin,
+  Music,
   RefreshCw,
   ScrollText,
   Settings,
   Shield,
   Sparkles,
+  Trash2,
   User,
-  UserCog,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   APP_BUILD,
@@ -38,7 +43,7 @@ import {
   formatDuration,
   getVipInfo,
 } from '../../game/dashboardSystems';
-import { MailItem } from '../../game/kingdomSystems';
+import { MailCategory, MailItem, formatBundle } from '../../game/kingdomSystems';
 import { GameSnapshot, formatCost } from '../../game/types';
 import { AchievementGlyph, ItemGlyph, PagodaCrest, RulerPortraitCard } from '../DashboardArt';
 import { OrnateModalShell } from '../OrnateModalShell';
@@ -56,7 +61,14 @@ interface ProfileDashboardModalProps {
   onClaimQuest: (questId: GameSnapshot['quests'][number]['id']) => void;
   onUseInventoryItem: (itemId: string) => void;
   onToggleViewMode: () => void;
+  onToggleAudio: () => void;
+  onToggleMusic: () => void;
   onOpenSettings: () => void;
+  onReadMail?: (id: string) => void;
+  onReadAllMail?: () => void;
+  onClaimMailGift?: (id: string) => void;
+  onDeleteMail?: (id: string) => void;
+  onJumpToMailCoords?: (x: number, y: number) => void;
   onResetKingdom: () => void;
   onSignOff?: () => void;
   onClose: () => void;
@@ -73,7 +85,14 @@ export function ProfileDashboardModal({
   onClaimQuest,
   onUseInventoryItem,
   onToggleViewMode,
+  onToggleAudio,
+  onToggleMusic,
   onOpenSettings,
+  onReadMail,
+  onReadAllMail,
+  onClaimMailGift,
+  onDeleteMail,
+  onJumpToMailCoords,
   onResetKingdom,
   onSignOff,
   onClose,
@@ -84,11 +103,16 @@ export function ProfileDashboardModal({
   const [showHelp, setShowHelp] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [invFilter, setInvFilter] = useState<'all' | 'resources' | 'speedups' | 'scrolls' | 'equipment' | 'materials'>('all');
+  const [reportFilter, setReportFilter] = useState<MailCategory | 'all'>('all');
   const [updCfg, setUpdCfg] = useState(() => readUpdateConfig());
   const [repoDraft, setRepoDraft] = useState(() => readUpdateConfig().repo);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   const runUpdateCheck = useCallback(async (repoToCheck: string) => {
     setCheckingUpdate(true);
@@ -416,14 +440,33 @@ export function ProfileDashboardModal({
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenSettings();
-                      }}
-                      className="rounded-xl bg-gradient-to-b from-[#1e4e8c] to-[#12325c] border border-[#7dd3fc]/60 text-white p-2 flex flex-col items-center justify-center gap-1 text-xs font-bold cursor-pointer hover:brightness-110"
+                      onClick={onToggleAudio}
+                      aria-pressed={!snap.audioMuted}
+                      className={`rounded-xl p-2 flex flex-col items-center justify-center gap-1 text-xs font-bold cursor-pointer hover:brightness-110 border ${
+                        !snap.audioMuted
+                          ? 'bg-gradient-to-b from-[#1e6a3c] to-[#124225] border-[#86efac]/70 text-[#ecfdf5]'
+                          : 'bg-gradient-to-b from-[#33271e] to-[#1e1712] border-[#c8b08a]/40 text-[#c8b08a]'
+                      }`}
                     >
-                      <Settings className="w-5 h-5 text-[#93c5fd]" />
-                      <span>Settings</span>
+                      {snap.audioMuted ? (
+                        <VolumeX className="w-5 h-5 text-[#fca5a5]" />
+                      ) : (
+                        <Volume2 className="w-5 h-5 text-[#86efac]" />
+                      )}
+                      <span>Audio: {snap.audioMuted ? 'Off' : 'On'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleMusic}
+                      aria-pressed={!snap.musicMuted}
+                      className={`rounded-xl p-2 flex flex-col items-center justify-center gap-1 text-xs font-bold cursor-pointer hover:brightness-110 border ${
+                        !snap.musicMuted
+                          ? 'bg-gradient-to-b from-[#784f12] to-[#4a300a] border-[#fde047]/70 text-[#fef9c3]'
+                          : 'bg-gradient-to-b from-[#33271e] to-[#1e1712] border-[#c8b08a]/40 text-[#c8b08a]'
+                      }`}
+                    >
+                      <Music className={`w-5 h-5 ${snap.musicMuted ? 'text-[#c8b08a]' : 'text-[#fde047]'}`} />
+                      <span>Music: {snap.musicMuted ? 'Off' : 'On'}</span>
                     </button>
                     <button
                       type="button"
@@ -433,8 +476,8 @@ export function ProfileDashboardModal({
                       }}
                       className="rounded-xl bg-gradient-to-b from-[#1e4e8c] to-[#12325c] border border-[#7dd3fc]/60 text-white p-2 flex flex-col items-center justify-center gap-1 text-xs font-bold cursor-pointer hover:brightness-110"
                     >
-                      <UserCog className="w-5 h-5 text-[#fde047]" />
-                      <span>Account</span>
+                      <Settings className="w-5 h-5 text-[#93c5fd]" />
+                      <span>Settings</span>
                     </button>
                     <button
                       type="button"
@@ -451,27 +494,27 @@ export function ProfileDashboardModal({
                           onClose();
                           onSignOff();
                         }}
-                        className="rounded-xl bg-gradient-to-b from-[#8b2b23] to-[#581813] border border-red-300/50 text-red-100 p-2 flex flex-col items-center justify-center gap-1 text-xs font-bold cursor-pointer hover:brightness-110"
+                        className="col-span-2 rounded-xl bg-gradient-to-b from-[#8b2b23] to-[#581813] border border-red-300/50 text-red-100 py-2 px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer hover:brightness-110"
                       >
-                        <LogOut className="w-5 h-5 text-[#fde047]" />
+                        <LogOut className="w-4 h-4 text-[#fde047]" />
                         <span>Sign Off</span>
                       </button>
                     ) : !confirmReset ? (
                       <button
                         type="button"
                         onClick={() => setConfirmReset(true)}
-                        className="rounded-xl bg-gradient-to-b from-[#8b2b23] to-[#581813] border border-red-300/50 text-red-100 p-2 flex flex-col items-center justify-center gap-1 text-xs font-bold cursor-pointer hover:brightness-110"
+                        className="col-span-2 rounded-xl bg-gradient-to-b from-[#8b2b23] to-[#581813] border border-red-300/50 text-red-100 py-2 px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer hover:brightness-110"
                       >
-                        <LogOut className="w-5 h-5 text-[#fde047]" />
+                        <LogOut className="w-4 h-4 text-[#fde047]" />
                         <span>Reset</span>
                       </button>
                     ) : (
                       <button
                         type="button"
                         onClick={onResetKingdom}
-                        className="rounded-xl bg-[#dc2626] border-2 border-[#ffe49c] text-white p-2 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer"
+                        className="col-span-2 rounded-xl bg-[#dc2626] border-2 border-[#ffe49c] text-white py-2 px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer"
                       >
-                        <span>Confirm?</span>
+                        <span>Confirm Reset?</span>
                       </button>
                     )}
                   </div>
@@ -808,33 +851,129 @@ export function ProfileDashboardModal({
             </div>
           )}
 
-          {tab === 'report' && (
-            <div className="flex flex-col gap-2 max-h-[430px] overflow-y-auto ornate-scroll pr-1">
-              {mail.length === 0 ? (
-                <div className="ornate-card rounded-xl p-6 text-center text-xs text-[#c8b08a]">
-                  No reports recorded yet. Battle monsters, summon treasures, or trade in Carvern Shop.
-                </div>
-              ) : (
-                mail.map((item) => (
-                  <div key={item.id} className="ornate-card rounded-xl p-3 flex flex-col gap-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#ffe49c] flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-[#f7d272]" />
-                        {item.title}
-                      </span>
-                      <span className="font-mono-num text-[10px] text-[#a08968] shrink-0">
-                        {new Date(item.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-[#e5cfa8] leading-snug">{item.body}</div>
-                    <div className="text-[10px] text-[#93c5fd] uppercase font-semibold">
-                      {item.category} · {item.sender}
-                    </div>
+          {tab === 'report' && (() => {
+            const filteredMail = reportFilter === 'all' ? mail : mail.filter((m) => m.category === reportFilter);
+            return (
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex gap-1.5 overflow-x-auto dock-scroll pb-0.5">
+                    {([
+                      ['all', 'All'],
+                      ['battle', 'Battle'],
+                      ['reward', 'Rewards'],
+                      ['alliance', 'Alliance'],
+                      ['system', 'Realm'],
+                    ] as const).map(([cat, label]) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setReportFilter(cat)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                          reportFilter === cat ? 'ornate-btn-gold' : 'ornate-btn'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
-                ))
-              )}
-            </div>
-          )}
+                  {onReadAllMail && unreadReports > 0 && (
+                    <button
+                      type="button"
+                      onClick={onReadAllMail}
+                      className="ornate-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5 text-[#f7d272]" />
+                      <span>Mark All Read</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 max-h-[395px] overflow-y-auto ornate-scroll pr-1">
+                  {filteredMail.length === 0 ? (
+                    <div className="ornate-card rounded-xl p-6 text-center text-xs text-[#c8b08a]">
+                      No reports recorded in this category yet.
+                    </div>
+                  ) : (
+                    filteredMail.map((item) => (
+                      <div
+                        key={item.id}
+                        onClick={() => {
+                          if (!item.read && onReadMail) onReadMail(item.id);
+                        }}
+                        className={`ornate-card rounded-xl p-3 flex flex-col gap-1.5 cursor-pointer transition-colors ${
+                          !item.read ? 'border-[#38bdf8]/70 bg-[#14202b]/85' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#ffe49c] flex items-center gap-1.5 min-w-0">
+                            {!item.read && (
+                              <span className="w-2 h-2 rounded-full bg-[#38bdf8] shrink-0" aria-label="Unread" />
+                            )}
+                            <Sparkles className="w-3.5 h-3.5 text-[#f7d272] shrink-0" />
+                            <span className="truncate">{item.title}</span>
+                          </span>
+                          <span className="font-mono-num text-[10px] text-[#a08968] shrink-0">
+                            {new Date(item.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#e5cfa8] leading-snug">{item.body}</div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <div className="text-[10px] text-[#93c5fd] uppercase font-semibold">
+                            {item.category} · {item.sender}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {item.gift && !item.giftClaimed && onClaimMailGift && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onClaimMailGift(item.id);
+                                }}
+                                className="ornate-btn-gold px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <Gift className="w-3 h-3" />
+                                <span>Claim {formatBundle(item.gift)}</span>
+                              </button>
+                            )}
+                            {item.gift && item.giftClaimed && (
+                              <span className="text-[10px] text-[#4ade80] font-semibold">Claimed</span>
+                            )}
+                            {item.coords && onJumpToMailCoords && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onJumpToMailCoords(item.coords!.x, item.coords!.y);
+                                  onClose();
+                                }}
+                                className="ornate-btn px-2 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                              >
+                                <MapPin className="w-3 h-3 text-[#f7d272]" />
+                                <span>{item.coords.x}, {item.coords.y}</span>
+                              </button>
+                            )}
+                            {onDeleteMail && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteMail(item.id);
+                                }}
+                                className="p-1 rounded hover:bg-[#581813] text-[#c8b08a] hover:text-red-200 cursor-pointer"
+                                aria-label="Delete report"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </OrnateModalShell>

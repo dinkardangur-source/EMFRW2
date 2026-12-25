@@ -110,10 +110,16 @@ export function MinimapPanel({
   };
 
   return (
-    <aside className="fixed top-[60px] right-3 z-20 hidden md:flex flex-col gap-1 hud-surface rounded-xl p-1.5 w-[124px]">
-      <div className="flex items-center justify-between text-[10px] font-semibold px-0.5">
+    <aside
+      className="fixed z-20 hidden sm:flex flex-col gap-0.5 hud-surface rounded-lg p-1 w-[106px]"
+      style={{
+        top: 'calc(max(6px, env(safe-area-inset-top)) + 42px)',
+        right: 'max(8px, env(safe-area-inset-right))',
+      }}
+    >
+      <div className="flex items-center justify-between text-[9.5px] font-semibold px-0.5">
         <span className="text-[#ffe49c] font-display tracking-wide">Map</span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {onOpenWorldAtlas && (
             <button
               type="button"
@@ -122,13 +128,13 @@ export function MinimapPanel({
               title="Open World Atlas (Shrines & Congress)"
               aria-label="Open World Atlas"
             >
-              <Globe className="w-3 h-3" />
+              <Globe className="w-2.5 h-2.5" />
             </button>
           )}
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
-            className="text-[#c8b08a] hover:text-[#ffe49c] cursor-pointer text-[9.5px]"
+            className="text-[#c8b08a] hover:text-[#ffe49c] cursor-pointer text-[9px]"
           >
             {collapsed ? 'Show' : 'Hide'}
           </button>
@@ -138,15 +144,15 @@ export function MinimapPanel({
       {!collapsed && (
         <>
           <div
-            className="relative w-[98px] h-[98px] mx-auto rounded border border-[#d6a244]/75 overflow-hidden cursor-crosshair bg-[#0d1822]"
+            className="relative w-[90px] h-[90px] mx-auto rounded border border-[#d6a244]/75 overflow-hidden cursor-crosshair bg-[#0d1822]"
             onMouseDown={(e) => { draggingRef.current = true; jumpFromPointer(e.clientX, e.clientY); }}
             onMouseMove={(e) => { if (draggingRef.current) jumpFromPointer(e.clientX, e.clientY); }}
           >
-            <canvas ref={baseRef} width={MINI_PX} height={MINI_PX} className="block w-[98px] h-[98px]" />
-            <canvas ref={ovrRef} width={MINI_PX} height={MINI_PX} className="absolute inset-0 w-[98px] h-[98px] pointer-events-none" />
+            <canvas ref={baseRef} width={MINI_PX} height={MINI_PX} className="block w-[90px] h-[90px]" />
+            <canvas ref={ovrRef} width={MINI_PX} height={MINI_PX} className="absolute inset-0 w-[90px] h-[90px] pointer-events-none" />
           </div>
 
-          <div className="flex items-center justify-between text-[9px] text-[#f7ebd1] font-mono-num px-0.5">
+          <div className="flex items-center justify-between text-[8.5px] text-[#f7ebd1] font-mono-num px-0.5">
             <span>{snap.camX},{snap.camY}</span>
             <span className="text-[#f7d272]">km</span>
           </div>

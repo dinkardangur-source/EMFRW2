@@ -7,13 +7,10 @@ import {
   LayoutDashboard,
   LogOut,
   Moon,
-  Music,
   Plus,
   Sun,
   Sunrise,
   Tag,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { sfx } from '../game/audio';
 import { fmtCompact } from '../game/dashboardSystems';
@@ -25,17 +22,11 @@ import { BuildingModalId } from './KingdomPanel';
 interface TopBarProps {
   snap: GameSnapshot;
   engine: RealmEngine;
-  onOpenSave: () => void;
-  sfxOn: boolean;
-  onToggleSfx: () => void;
   showDashboard: boolean;
   onToggleDashboard: () => void;
   onOpenRanking: () => void;
-  onOpenQuests: () => void;
   onOpenRewards: () => void;
-  onOpenMail: () => void;
   rewardsReadyCount: number;
-  unreadMailCount: number;
   rulerName: string;
   rulerLevel: number;
   vipLevel: number;
@@ -66,24 +57,18 @@ function fmtRate(v?: number): string {
 
 /**
  * League of Kingdoms mainland HUD layout:
- * - Top-Left: King Profile plaque + VIP tier badge (works in both Kingdom & World Map).
- * - Top-Right (pinned upward-right): Fixed horizontal Resources Bar (Food, Wood, Stone, Gold, Crystal + quick '+' buttons) + Settings gear.
+ * - Top-Left: King Profile plaque + VIP tier badge (contains Audio On/Off & Settings inside Profile).
+ * - Top-Right (pinned upward-right): Fixed horizontal Resources Bar (Food, Wood, Stone, Gold, Crystal + quick '+' buttons).
  * - Sub-header Strip (below Top-Left): Compact single-line action & utility controls keeping the center battlefield wide open.
  */
 export function TopBar({
   snap,
   engine,
-  onOpenSave,
-  sfxOn,
-  onToggleSfx,
   showDashboard,
   onToggleDashboard,
   onOpenRanking,
-  onOpenQuests,
   onOpenRewards,
-  onOpenMail,
   rewardsReadyCount,
-  unreadMailCount,
   rulerName,
   rulerLevel,
   vipLevel,
@@ -114,31 +99,38 @@ export function TopBar({
   const inKingdom = snap.viewMode === 'kingdom';
 
   return (
-    <header className="fixed top-2.5 left-2.5 right-2.5 sm:top-3 sm:left-3 sm:right-3 z-20 flex flex-col gap-1.5 pointer-events-none">
-      {/* ROW 1: Top-Left King Profile & VIP  <--->  Top-Right Fixed Resources Bar (League of Kingdoms style) */}
-      <div className="flex flex-wrap md:flex-nowrap items-start justify-between gap-1.5 lg:gap-2">
+    <header
+      className="fixed z-20 flex flex-col gap-1 pointer-events-none"
+      style={{
+        top: 'max(6px, env(safe-area-inset-top))',
+        left: 'max(8px, env(safe-area-inset-left))',
+        right: 'max(8px, env(safe-area-inset-right))',
+      }}
+    >
+      {/* ROW 1: Top-Left King Profile & VIP  <--->  Top-Right Fixed Resources Bar (mobile-landscape compact default) */}
+      <div className="flex flex-nowrap items-start justify-between gap-1">
         {/* Top-Left: King Profile Plaque + VIP Badge */}
-        <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
+        <div className="flex items-center gap-1 pointer-events-auto shrink-0">
           <button
             type="button"
             onClick={() => { sfx.init(); onOpenProfile('profile'); }}
-            className="relative hud-surface rounded-xl pl-1.5 pr-2 lg:pr-2.5 py-1 flex items-center gap-1.5 lg:gap-2 hover:border-[#ffe49c] cursor-pointer transition-colors shrink-0"
+            className="relative hud-surface rounded-lg pl-1 pr-1.5 py-0.5 flex items-center gap-1.5 hover:border-[#ffe49c] cursor-pointer transition-colors shrink-0"
             title="Open Ruler Profile, Quests, Inventory & Reports"
             aria-label="Open Ruler Profile"
           >
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-b from-[#9c2820] to-[#56110c] border border-[#f7d272] flex items-center justify-center shrink-0">
-              <Crown className="w-4 h-4 text-[#ffe49c]" />
+            <div className="w-7 h-7 rounded-md bg-gradient-to-b from-[#9c2820] to-[#56110c] border border-[#f7d272] flex items-center justify-center shrink-0">
+              <Crown className="w-3.5 h-3.5 text-[#ffe49c]" />
             </div>
             <div className="flex flex-col items-start leading-tight text-left">
-              <span className="font-display text-[11px] font-bold text-[#ffe49c] whitespace-nowrap max-w-[78px] lg:max-w-[96px] truncate">
+              <span className="font-display text-[10.5px] font-bold text-[#ffe49c] whitespace-nowrap max-w-[72px] sm:max-w-[92px] truncate">
                 {rulerName}
               </span>
-              <span className="font-mono-num text-[9.5px] text-[#e5cfa8] whitespace-nowrap">
+              <span className="font-mono-num text-[9px] text-[#e5cfa8] whitespace-nowrap">
                 Lv.{rulerLevel} · {totalPower.toLocaleString()}
               </span>
             </div>
             {profileBadgeCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#dc2626] border border-[#ffe49c] font-mono-num text-[9px] font-bold text-white flex items-center justify-center">
+              <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-full bg-[#dc2626] border border-[#ffe49c] font-mono-num text-[8.5px] font-bold text-white flex items-center justify-center">
                 {profileBadgeCount > 9 ? '9+' : profileBadgeCount}
               </span>
             )}
@@ -147,19 +139,19 @@ export function TopBar({
           <button
             type="button"
             onClick={() => { sfx.init(); onOpenProfile('vip'); }}
-            className="rounded-xl px-2 lg:px-2.5 py-2 bg-gradient-to-b from-[#6b21a8] to-[#3b0764] border border-[#e9d5ff]/75 hover:border-[#fde047] font-display text-[10.5px] font-bold text-[#fde047] flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_6px_16px_rgba(0,0,0,0.45)]"
+            className="rounded-lg px-1.5 py-1.5 bg-gradient-to-b from-[#6b21a8] to-[#3b0764] border border-[#e9d5ff]/75 hover:border-[#fde047] font-display text-[9.5px] font-bold text-[#fde047] flex items-center gap-0.5 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
             title="View VIP Benefits & Daily Chest"
           >
-            <Crown className="w-3.5 h-3.5" />
+            <Crown className="w-3 h-3" />
             <span>VIP {vipLevel}</span>
           </button>
         </div>
 
-        {/* Top-Right: Fixed Horizontal Resources Ribbon (Food, Wood, Stone, Gold, Crystal + '+' + Settings) */}
-        <div className="ml-auto flex items-center gap-1 lg:gap-1.5 pointer-events-auto max-w-full min-w-0">
+        {/* Top-Right: Fixed Horizontal Resources Ribbon (Food, Wood, Stone, Gold, Crystal + '+') */}
+        <div className="ml-auto flex items-center gap-1 pointer-events-auto min-w-0">
           <div
             aria-label="Kingdom Resources"
-            className="hud-surface rounded-xl px-1 lg:px-2 py-1 flex items-center gap-1 lg:gap-1.5 overflow-x-auto dock-scroll max-w-[calc(100vw-68px)] md:max-w-none"
+            className="hud-surface rounded-lg px-1 py-0.5 flex items-center gap-1 overflow-x-auto dock-scroll max-w-[calc(100vw-200px)] sm:max-w-none"
           >
             {RESOURCE_SLOTS.map(({ key, label, colorClass, targetModal }) => {
               const rate = fmtRate(snap.rates[key]);
@@ -173,49 +165,39 @@ export function TopBar({
                     if (onOpenModal) onOpenModal(targetModal);
                   }}
                   title={`${label}: ${rawVal.toLocaleString()}${rate ? ` (${rate})` : ''} — Click to open ${targetModal === 'shop' ? 'Carvern Shop' : 'Storage House'}`}
-                  className="group relative flex items-center gap-1 rounded-lg bg-[#140c07]/85 hover:bg-[#24160c] border border-[#d6a244]/35 hover:border-[#f7d272] pl-1 pr-1 py-0.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  className="group relative flex items-center gap-0.5 rounded-md bg-[#140c07]/85 hover:bg-[#24160c] border border-[#d6a244]/35 hover:border-[#f7d272] pl-0.5 pr-0.5 py-0.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 >
-                  <FantasyIcon name={key} size={19} />
-                  <div className="flex flex-col items-end leading-none pr-0.5 min-w-[30px] lg:min-w-[34px]">
-                    <span className={`font-mono-num text-[11px] lg:text-[12px] font-bold ${colorClass}`}>
+                  <FantasyIcon name={key} size={16} />
+                  <div className="flex flex-col items-end leading-none pr-0.5 min-w-[26px]">
+                    <span className={`font-mono-num text-[10px] font-bold ${colorClass}`}>
                       {fmtCompact(rawVal)}
                     </span>
                     {rate && (
-                      <span className="hidden lg:inline font-mono-num text-[8.5px] text-[#8fd16f] mt-[1px]">
+                      <span className="hidden xl:inline font-mono-num text-[8px] text-[#8fd16f] mt-[1px]">
                         {rate}
                       </span>
                     )}
                   </div>
                   <span
                     aria-hidden="true"
-                    className="w-4 h-4 rounded-sm bg-gradient-to-b from-[#3f9e34] to-[#1f5c18] border border-[#a7f3d0]/60 text-white flex items-center justify-center group-hover:brightness-115 shrink-0"
+                    className="w-3.5 h-3.5 rounded-sm bg-gradient-to-b from-[#3f9e34] to-[#1f5c18] border border-[#a7f3d0]/60 text-white flex items-center justify-center group-hover:brightness-115 shrink-0"
                   >
-                    <Plus className="w-2.5 h-2.5 stroke-[3]" />
+                    <Plus className="w-2 h-2 stroke-[3]" />
                   </span>
                 </button>
               );
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={() => { sfx.init(); onOpenSave(); }}
-            className="hud-surface rounded-xl p-2 hover:border-[#ffe49c] flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer"
-            title="Settings & Cloud Save"
-            aria-label="Open settings"
-          >
-            <FantasyIcon name="settings" size={20} />
-          </button>
-
           {onSignOff && (
             <button
               type="button"
               onClick={() => { sfx.init(); onSignOff(); }}
-              className="hud-surface rounded-xl p-2 hover:border-[#f87171] text-[#fca5a5] hover:text-white flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer"
+              className="hud-surface rounded-lg p-1.5 hover:border-[#f87171] text-[#fca5a5] hover:text-white flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer"
               title="Save & Sign Off"
               aria-label="Sign off"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
@@ -223,8 +205,8 @@ export function TopBar({
 
       {/* ROW 2: Compact Left Action & Mainland Utility Bar (clears Top-Right Resources & World Minimap!) */}
       <div
-        className={`flex items-center gap-1.5 overflow-x-auto dock-scroll pointer-events-auto pb-0.5 ${
-          inKingdom ? 'max-w-full' : 'max-w-full md:max-w-[calc(100vw-156px)]'
+        className={`flex items-center gap-1 overflow-x-auto dock-scroll pointer-events-auto pb-0.5 ${
+          inKingdom ? 'max-w-full' : 'max-w-[calc(100vw-116px)] sm:max-w-[calc(100vw-128px)]'
         }`}
       >
         <button
@@ -263,21 +245,6 @@ export function TopBar({
 
         <button
           type="button"
-          onClick={() => { sfx.init(); onOpenQuests(); }}
-          className="ornate-btn rounded-lg px-2 py-1 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-          title="Open Quests"
-        >
-          <FantasyIcon name="quests" size={18} />
-          <span className="hidden sm:inline">Quests</span>
-          {snap.claimableQuestsCount > 0 && (
-            <span className="font-mono-num text-[10px] font-bold text-[#4ade80]">
-              {snap.claimableQuestsCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
           onClick={() => { sfx.init(); onOpenRewards(); }}
           className="ornate-btn rounded-lg px-2 py-1 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
           title="Open Royal Rewards & Tribute Chests"
@@ -287,21 +254,6 @@ export function TopBar({
           {rewardsReadyCount > 0 && (
             <span className="font-mono-num text-[10px] font-bold text-[#f7d272]">
               {rewardsReadyCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { sfx.init(); onOpenMail(); }}
-          className="ornate-btn rounded-lg px-2 py-1 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-          title="Open Royal Mail & Battle Reports"
-        >
-          <FantasyIcon name="mail" size={18} />
-          <span className="hidden sm:inline">Mail</span>
-          {unreadMailCount > 0 && (
-            <span className="font-mono-num text-[10px] font-bold text-[#38bdf8]">
-              {unreadMailCount}
             </span>
           )}
         </button>
@@ -392,28 +344,6 @@ export function TopBar({
           aria-label="Cycle Weather"
         >
           {weatherIcon}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { sfx.init(); engine.setMusicMuted(!snap.musicMuted); }}
-          className={`rounded-lg px-2 py-1.5 text-xs flex items-center whitespace-nowrap shrink-0 cursor-pointer ${
-            !snap.musicMuted && sfxOn ? 'ornate-btn-active' : 'ornate-btn opacity-75'
-          }`}
-          aria-label={snap.musicMuted ? 'Enable background music' : 'Mute background music'}
-          aria-pressed={!snap.musicMuted}
-          title={snap.musicMuted ? 'Enable Background Music' : 'Mute Background Music'}
-        >
-          <Music className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleSfx}
-          className="ornate-btn rounded-lg px-2 py-1.5 text-xs flex items-center whitespace-nowrap shrink-0 cursor-pointer"
-          aria-label={sfxOn ? 'Mute audio' : 'Unmute audio'}
-        >
-          {sfxOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5 text-[#c8b08a]" />}
         </button>
       </div>
     </header>

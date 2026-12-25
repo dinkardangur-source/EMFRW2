@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { Backpack, Bookmark, RotateCw, X } from 'lucide-react';
 import { AuthPortal3D } from './components/AuthPortal3D';
 import { BookmarksPanel } from './components/BookmarksPanel';
 import { BuildDock } from './components/BuildDock';
@@ -8,7 +9,6 @@ import { FantasyIcon } from './components/FantasyIcon';
 import { FunctionDashboard } from './components/FunctionDashboard';
 import { InspectorPanel } from './components/InspectorPanel';
 import { TroopPreviewModal } from './components/TroopPreviewModal';
-import { MailPanel } from './components/MailPanel';
 import { MinimapPanel } from './components/MinimapPanel';
 import { RankingPanel } from './components/RankingPanel';
 import { RewardsPanel } from './components/RewardsPanel';
@@ -216,7 +216,6 @@ export default function App() {
   const [dashboardTab, setDashboardTab] = useState<'functions' | 'compass' | 'timers' | 'quests'>('functions');
   const [showRanking, setShowRanking] = useState(false);
   const [showRewards, setShowRewards] = useState(false);
-  const [showMail, setShowMail] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
@@ -233,7 +232,6 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
     readChatMessages(createSeedChatMessages(generateWorldLandmarks())),
   );
-  const [sfxOn, setSfxOn] = useState(true);
   const [snap, setSnap] = useState<GameSnapshot>(INITIAL_SNAP);
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -243,6 +241,8 @@ export default function App() {
   const [engineSessionKey, setEngineSessionKey] = useState(0);
   const [signedOffOnce, setSignedOffOnce] = useState(false);
   const [lastSignedOffName, setLastSignedOffName] = useState<string | null>(null);
+  const [isPortraitPhone, setIsPortraitPhone] = useState(false);
+  const [hideRotateHint, setHideRotateHint] = useState(false);
   const cloudSaveRef = useRef<SavePayload | null>(null);
   const hasSaved = useRef(false);
   const cloudSaveTimerRef = useRef<number | null>(null);
@@ -298,7 +298,6 @@ export default function App() {
     setShowDashboard(false);
     setShowRanking(false);
     setShowRewards(false);
-    setShowMail(false);
     setShowSaveModal(false);
     setPreviewTroop(null);
     setActiveModal(null);
@@ -1291,23 +1290,58 @@ export default function App() {
     };
   }, [authReady, user, cloudLoaded, engineSessionKey, showToast, handleWorldEvent, scheduleCloudSave, handleResetWorld]);
 
-  const toggleSfx = () => {
-    const nextMuted = sfxOn;
+  const handleToggleAudio = useCallback(() => {
     sfx.init();
-    if (engineRef.current) {
-      engineRef.current.setAudioMuted(nextMuted);
+    const eng = engineRef.current;
+    if (eng) {
+      eng.setAudioMuted(!latestSnapRef.current.audioMuted);
     } else {
-      sfx.enabled = !nextMuted;
+      sfx.enabled = latestSnapRef.current.audioMuted;
     }
-    setSfxOn(!nextMuted);
-  };
+  }, []);
+
+  const handleToggleMusic = useCallback(() => {
+    sfx.init();
+    const eng = engineRef.current;
+    if (eng) {
+      eng.setMusicMuted(!latestSnapRef.current.musicMuted);
+    }
+  }, []);
 
   useEffect(() => {
-    setSfxOn(!snap.audioMuted);
-  }, [snap.audioMuted]);
+    const checkOrientation = () => {
+      const vw = window.visualViewport?.width ?? window.innerWidth;
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      setIsPortraitPhone(vh > vw && vw < 600);
+    };
+    checkOrientation();
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', checkOrientation);
+
+    // Attempt soft landscape lock on supported mobile browsers/WebViews after first gesture
+    const tryLockLandscape = () => {
+      try {
+        const ori = window.screen?.orientation as unknown as { lock?: (mode: string) => Promise<void> } | undefined;
+        if (ori?.lock) {
+          void ori.lock('landscape').catch(() => {});
+        }
+      } catch {
+        // unsupported on desktop browsers
+      }
+    };
+    window.addEventListener('pointerdown', tryLockLandscape, { once: true });
+
+    return () => {
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+      if (window.visualViewport) window.visualViewport.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('pointerdown', tryLockLandscape);
+    };
+  }, []);
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#0b1018]">
+    <div className="relative w-full h-[100dvh] overflow-hidden bg-[#0b1018]">
       {/* Isolated WebGL canvas container */}
       <div ref={mountRef} className="fixed inset-0 z-0" />
       {/* Screen-space floating damage numbers & HP bars */}
@@ -1349,9 +1383,6 @@ export default function App() {
           <TopBar
             snap={snap}
             engine={engineRef.current}
-            onOpenSave={() => { closeAllOverlays(); setShowSaveModal(true); }}
-            sfxOn={sfxOn}
-            onToggleSfx={toggleSfx}
             showDashboard={showDashboard}
             onToggleDashboard={() => {
               const next = !showDashboard;
@@ -1364,23 +1395,12 @@ export default function App() {
               closeAllOverlays();
               setShowRanking(next);
             }}
-            onOpenQuests={() => {
-              closeAllOverlays();
-              setDashboardTab('quests');
-              setShowDashboard(true);
-            }}
             onOpenRewards={() => {
               const next = !showRewards;
               closeAllOverlays();
               setShowRewards(next);
             }}
-            onOpenMail={() => {
-              const next = !showMail;
-              closeAllOverlays();
-              setShowMail(next);
-            }}
             rewardsReadyCount={rewardsReadyCount}
-            unreadMailCount={unreadMailCount}
             rulerName={dash.profile.rulerName}
             rulerLevel={rulerLevel}
             vipLevel={vipInfo.current.level}
@@ -1424,18 +1444,6 @@ export default function App() {
               onClaimDaily={handleClaimDailyReward}
               onClaimChest={handleClaimMilestoneChest}
               onClose={() => setShowRewards(false)}
-            />
-          )}
-          {showMail && (
-            <MailPanel
-              snap={snap}
-              engine={engineRef.current}
-              mail={mail}
-              onRead={(id) => setMail((prev) => markMailRead(prev, id))}
-              onReadAll={() => setMail((prev) => markAllMailRead(prev))}
-              onClaimGift={handleClaimMailGift}
-              onDelete={(id) => setMail((prev) => deleteMailItem(prev, id))}
-              onClose={() => setShowMail(false)}
             />
           )}
           {showSearch && (
@@ -1488,10 +1496,14 @@ export default function App() {
             />
           )}
 
-          {/* Bottom-left Quick Dock: Search, Chat, Bookmarks & World Atlas with painted sheet icons */}
+          {/* Bottom-left Quick Dock: Search, Chat, Bookmarks & World Atlas (compact mobile-landscape row) */}
           <nav
             aria-label="World utilities"
-            className="fixed left-2.5 bottom-3 sm:left-3 sm:bottom-3 z-20 flex flex-col sm:flex-row items-center gap-1.5"
+            className="fixed z-20 flex flex-row items-center gap-1"
+            style={{
+              left: 'max(8px, env(safe-area-inset-left))',
+              bottom: 'max(8px, env(safe-area-inset-bottom))',
+            }}
           >
             <button
               type="button"
@@ -1501,14 +1513,14 @@ export default function App() {
                 closeAllOverlays();
                 setShowSearch(next);
               }}
-              className={`rounded-xl p-2 flex items-center justify-center cursor-pointer ${
+              className={`rounded-lg p-1.5 flex items-center justify-center cursor-pointer ${
                 showSearch ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Search world map"
               aria-pressed={showSearch}
               title="Search resources, monsters, shrines & Congress (F)"
             >
-              <FantasyIcon name="map" size={26} />
+              <FantasyIcon name="map" size={22} />
             </button>
 
             <button
@@ -1519,16 +1531,16 @@ export default function App() {
                 closeAllOverlays();
                 setShowChat(next);
               }}
-              className={`rounded-xl px-2 py-2 flex items-center gap-1 cursor-pointer ${
+              className={`rounded-lg p-1.5 flex items-center gap-1 cursor-pointer ${
                 showChat ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open chat"
               aria-pressed={showChat}
               title="Alliance & World Chat (C)"
             >
-              <FantasyIcon name="alliance" size={26} />
+              <FantasyIcon name="alliance" size={22} />
               {!showChat && unreadChat > 0 && (
-                <span className="font-mono-num text-[10px] font-bold text-[#f7d272]">
+                <span className="font-mono-num text-[9.5px] font-bold text-[#f7d272]">
                   {unreadChat > 9 ? '9+' : unreadChat}
                 </span>
               )}
@@ -1542,16 +1554,16 @@ export default function App() {
                 closeAllOverlays();
                 setShowBookmarks(next);
               }}
-              className={`rounded-xl px-2 py-2 flex items-center gap-1 cursor-pointer ${
+              className={`rounded-lg p-1.5 flex items-center gap-1 cursor-pointer ${
                 showBookmarks ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open bookmarks"
               aria-pressed={showBookmarks}
               title="Saved Monster, Building, Resource & Shrine Bookmarks (B)"
             >
-              <FantasyIcon name="quests" size={26} />
+              <Bookmark className="w-[19px] h-[19px] text-[#ffe49c] drop-shadow-[0_2px_3px_rgba(0,0,0,0.75)]" />
               {bookmarks.length > 0 && (
-                <span className="font-mono-num text-[10px] font-bold text-[#f7d272]">
+                <span className="font-mono-num text-[9.5px] font-bold text-[#f7d272]">
                   {bookmarks.length}
                 </span>
               )}
@@ -1565,14 +1577,82 @@ export default function App() {
                 closeAllOverlays();
                 setShowWorldAtlas(next);
               }}
-              className={`rounded-xl p-2 flex items-center justify-center cursor-pointer ${
+              className={`rounded-lg p-1.5 flex items-center justify-center cursor-pointer ${
                 showWorldAtlas ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open world shrines and Congress map"
               aria-pressed={showWorldAtlas}
               title="World Atlas — Shrines (250+ km apart) & Center Congress (M)"
             >
-              <FantasyIcon name="world_map" size={26} />
+              <FantasyIcon name="world_map" size={22} />
+            </button>
+          </nav>
+
+          {/* Bottom-right Mainland Dock: Quest, Inventory & Report (compact mobile-landscape row) */}
+          <nav
+            aria-label="Quest, Inventory and Report"
+            className="fixed z-20 flex flex-row items-center gap-1"
+            style={{
+              right: 'max(8px, env(safe-area-inset-right))',
+              bottom: 'max(8px, env(safe-area-inset-bottom))',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                sfx.init();
+                openModal('profile', 'quest');
+              }}
+              className={`relative rounded-lg px-1.5 py-1.5 sm:px-2 flex items-center gap-1 cursor-pointer ${
+                activeModal === 'profile' && profileInitialTab === 'quest' ? 'ornate-btn-active' : 'ornate-btn'
+              }`}
+              aria-label="Open Quests"
+              title="Quests"
+            >
+              <FantasyIcon name="quests" size={21} />
+              <span className="hidden md:inline text-[11px] font-bold text-[#ffe49c]">Quest</span>
+              {snap.claimableQuestsCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-full bg-[#16a34a] border border-[#ffe49c] font-mono-num text-[8.5px] font-bold text-white flex items-center justify-center">
+                  {snap.claimableQuestsCount > 9 ? '9+' : snap.claimableQuestsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sfx.init();
+                openModal('profile', 'inventory');
+              }}
+              className={`relative rounded-lg px-1.5 py-1.5 sm:px-2 flex items-center gap-1 cursor-pointer ${
+                activeModal === 'profile' && profileInitialTab === 'inventory' ? 'ornate-btn-active' : 'ornate-btn'
+              }`}
+              aria-label="Open Inventory"
+              title="Inventory"
+            >
+              <Backpack className="w-[19px] h-[19px] text-[#fde68a] drop-shadow-[0_2px_3px_rgba(0,0,0,0.75)] shrink-0" />
+              <span className="hidden md:inline text-[11px] font-bold text-[#ffe49c]">Inventory</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sfx.init();
+                openModal('profile', 'report');
+              }}
+              className={`relative rounded-lg px-1.5 py-1.5 sm:px-2 flex items-center gap-1 cursor-pointer ${
+                activeModal === 'profile' && profileInitialTab === 'report' ? 'ornate-btn-active' : 'ornate-btn'
+              }`}
+              aria-label="Open Reports"
+              title="Reports & Royal Mail"
+            >
+              <FantasyIcon name="mail" size={21} />
+              <span className="hidden md:inline text-[11px] font-bold text-[#ffe49c]">Report</span>
+              {unreadMailCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-full bg-[#0284c7] border border-[#ffe49c] font-mono-num text-[8.5px] font-bold text-white flex items-center justify-center">
+                  {unreadMailCount > 9 ? '9+' : unreadMailCount}
+                </span>
+              )}
             </button>
           </nav>
 
@@ -1680,7 +1760,18 @@ export default function App() {
               onClaimQuest={(qId) => engineRef.current?.claimQuest(qId)}
               onUseInventoryItem={handleUseInventoryItem}
               onToggleViewMode={() => engineRef.current?.toggleViewMode()}
+              onToggleAudio={handleToggleAudio}
+              onToggleMusic={handleToggleMusic}
               onOpenSettings={() => setShowSaveModal(true)}
+              onReadMail={(id) => setMail((prev) => markMailRead(prev, id))}
+              onReadAllMail={() => setMail((prev) => markAllMailRead(prev))}
+              onClaimMailGift={handleClaimMailGift}
+              onDeleteMail={(id) => setMail((prev) => deleteMailItem(prev, id))}
+              onJumpToMailCoords={(x, y) => {
+                sfx.init();
+                if (snap.viewMode === 'kingdom') engineRef.current?.setViewMode('world');
+                engineRef.current?.teleportTo(x + 0.5, y + 0.5);
+              }}
               onResetKingdom={() => {
                 void handleResetWorld();
               }}
@@ -1689,6 +1780,24 @@ export default function App() {
             />
           )}
         </>
+      )}
+
+      {isPortraitPhone && !hideRotateHint && (
+        <div
+          role="status"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 hud-surface rounded-xl px-3 py-2 flex items-center gap-2 text-[11px] text-[#ffe49c] max-w-[92vw]"
+        >
+          <RotateCw className="w-4 h-4 text-[#f7d272] shrink-0 animate-pulse" />
+          <span className="font-medium leading-tight">Rotate phone to landscape for best play view</span>
+          <button
+            type="button"
+            onClick={() => setHideRotateHint(true)}
+            className="text-[#c8b08a] hover:text-white p-0.5 cursor-pointer shrink-0"
+            aria-label="Dismiss rotate tip"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
 
       {toastMsg && (

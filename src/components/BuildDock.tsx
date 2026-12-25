@@ -78,12 +78,15 @@ export function BuildDock({ snap, onGoToCitadel }: BuildDockProps) {
     : 'Click to go directly to Kingdom Citadel (H)';
 
   return (
-    <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 pointer-events-none">
+    <div
+      className="fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 pointer-events-none"
+      style={{ bottom: 'max(8px, env(safe-area-inset-bottom))' }}
+    >
       {showReadoutBar && (
         <div
           role="status"
           aria-live="polite"
-          className="ornate-compass-readout rounded-lg px-3 py-1.5 flex items-center gap-2 pointer-events-auto max-w-[calc(100vw-128px)] sm:max-w-[calc(100vw-320px)]"
+          className="ornate-compass-readout rounded-md px-2 py-1 flex items-center gap-1.5 pointer-events-auto max-w-[calc(100vw-240px)]"
         >
           <span
             className="flex items-center justify-center shrink-0"
@@ -116,32 +119,29 @@ export function BuildDock({ snap, onGoToCitadel }: BuildDockProps) {
         }}
         aria-label={ariaLabel}
         title={titleText}
-        className={`relative pointer-events-auto z-10 w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-full flex items-center justify-center cursor-pointer hover:scale-[1.06] active:scale-95 ornate-compass-btn ${
+        className={`relative pointer-events-auto z-10 w-12 h-12 rounded-full flex items-center justify-center cursor-pointer hover:scale-[1.06] active:scale-95 ornate-compass-btn ${
           isAtHome && snap.viewMode === 'world' ? 'ornate-compass-btn-active' : ''
         } ${isDistantTarget ? 'ornate-compass-btn-distant' : ''}`}
       >
         {/* Subtle cardinal rim tick marks */}
         <span
           aria-hidden="true"
-          className="absolute top-[2px] left-1/2 -translate-x-1/2 w-[2px] h-[5px] rounded-full bg-[#ffe8a3]/90 pointer-events-none"
+          className="absolute top-[2px] left-1/2 -translate-x-1/2 w-[2px] h-[4px] rounded-full bg-[#ffe8a3]/90 pointer-events-none"
         />
         <span
           aria-hidden="true"
-          className="absolute left-[2px] top-1/2 -translate-y-1/2 h-[2px] w-[5px] rounded-full bg-[#d6a244]/75 pointer-events-none"
+          className="absolute left-[2px] top-1/2 -translate-y-1/2 h-[2px] w-[4px] rounded-full bg-[#d6a244]/75 pointer-events-none"
         />
         <span
           aria-hidden="true"
-          className="absolute right-[2px] top-1/2 -translate-y-1/2 h-[2px] w-[5px] rounded-full bg-[#d6a244]/75 pointer-events-none"
+          className="absolute right-[2px] top-1/2 -translate-y-1/2 h-[2px] w-[4px] rounded-full bg-[#d6a244]/75 pointer-events-none"
         />
-        <span className="flex items-center justify-center -translate-y-[3px] sm:hidden">
-          <FantasyIcon name="compass" size={34} />
-        </span>
-        <span className="hidden sm:flex items-center justify-center -translate-y-[3px]">
-          <FantasyIcon name="compass" size={38} />
+        <span className="flex items-center justify-center -translate-y-[2px]">
+          <FantasyIcon name="compass" size={30} />
         </span>
         <span
           aria-hidden="true"
-          className={`absolute bottom-[3px] left-1/2 -translate-x-1/2 font-mono-num text-[9px] font-bold leading-none px-1.5 py-[1.5px] rounded-full bg-[#140c06]/95 border whitespace-nowrap pointer-events-none shadow-[0_1px_4px_rgba(0,0,0,0.85)] ${
+          className={`absolute bottom-[2px] left-1/2 -translate-x-1/2 font-mono-num text-[8px] font-bold leading-none px-1 py-[1px] rounded-full bg-[#140c06]/95 border whitespace-nowrap pointer-events-none shadow-[0_1px_4px_rgba(0,0,0,0.85)] ${
             isAtHome
               ? 'border-[#8fd16f]/70 text-[#b7eba0]'
               : 'border-[#e6b553]/80 text-[#ffe49c]'

@@ -4996,11 +4996,22 @@ export class RealmEngine {
     });
     on(window, 'keyup', (e) => { this.keys.delete(e.key.toLowerCase()); });
 
-    on(window, 'resize', () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
+    const handleResize = () => {
+      const vw = Math.max(1, Math.round(window.visualViewport?.width ?? window.innerWidth));
+      const vh = Math.max(1, Math.round(window.visualViewport?.height ?? window.innerHeight));
+      this.camera.aspect = vw / vh;
       this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setSize(vw, vh);
+    };
+    on(window, 'resize', handleResize);
+    onRaw(window, 'orientationchange', () => {
+      window.setTimeout(handleResize, 120);
+      window.setTimeout(handleResize, 320);
     });
+    if (window.visualViewport) {
+      onRaw(window.visualViewport, 'resize', handleResize);
+    }
     onRaw(window, 'beforeunload', () => { this.saveGameNow(false); });
   }
 
