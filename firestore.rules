@@ -1,0 +1,199 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ─── Primitives ───
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    // ─── Validation Blueprints ───
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'castleLevel', 'rulerLevel', 'totalPower', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoUrl', 'allianceName', 'kingdomName',
+          'rulerLevel', 'castleLevel', 'totalPower', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && (!('allianceName' in data) || (data.allianceName is string && data.allianceName.size() <= 64))
+        && (!('kingdomName' in data) || (data.kingdomName is string && data.kingdomName.size() <= 64))
+        && data.rulerLevel is int && data.rulerLevel >= 1 && data.rulerLevel <= 999
+        && data.castleLevel is int && data.castleLevel >= 1 && data.castleLevel <= 100
+        && data.totalPower is int && data.totalPower >= 0 && data.totalPower <= 1000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResourceMap(res) {
+      return res is map
+        && res.keys().hasAll(['food', 'wood', 'stone', 'gold', 'crystal'])
+        && res.keys().hasOnly(['food', 'wood', 'stone', 'gold', 'crystal'])
+        && res.food is number && res.food >= 0 && res.food <= 1000000000
+        && res.wood is number && res.wood >= 0 && res.wood <= 1000000000
+        && res.stone is number && res.stone >= 0 && res.stone <= 1000000000
+        && res.gold is number && res.gold >= 0 && res.gold <= 1000000000
+        && res.crystal is number && res.crystal >= 0 && res.crystal <= 100000000;
+    }
+
+    function isValidGarrisonMap(g) {
+      return g is map
+        && g.keys().hasAll(['magar', 'limbu', 'thakuri'])
+        && g.keys().hasOnly(['magar', 'limbu', 'thakuri'])
+        && g.magar is int && g.magar >= 0 && g.magar <= 1000000
+        && g.limbu is int && g.limbu >= 0 && g.limbu <= 1000000
+        && g.thakuri is int && g.thakuri >= 0 && g.thakuri <= 1000000;
+    }
+
+    function isValidKingdomSave(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'version', 'seed', 'savedAt', 'castleLevel',
+          'res', 'garrison', 'buildings', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'version', 'seed', 'savedAt', 'castleLevel', 'kills',
+          'timeModeIdx', 'weather', 'showGrid', 'res', 'garrison', 'cam',
+          'buildings', 'troops', 'roads', 'removedRes', 'killedM',
+          'removedEnemyCastles', 'kingdom', 'trainingQueue', 'upgradeJobs',
+          'settings', 'quests', 'worldLandmarks', 'dashboard',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.version is int && data.version >= 1 && data.version <= 20
+        && data.seed is int && data.seed >= 0
+        && data.savedAt is int && data.savedAt >= 0
+        && data.castleLevel is int && data.castleLevel >= 1 && data.castleLevel <= 100
+        && (!('kills' in data) || (data.kills is int && data.kills >= 0))
+        && (!('timeModeIdx' in data) || (data.timeModeIdx is int && data.timeModeIdx >= 0 && data.timeModeIdx <= 10))
+        && (!('weather' in data) || (data.weather is string && data.weather in ['clear', 'rain', 'snow']))
+        && (!('showGrid' in data) || data.showGrid is bool)
+        && isValidResourceMap(data.res)
+        && isValidGarrisonMap(data.garrison)
+        && (!('cam' in data) || data.cam is map)
+        && data.buildings is list && data.buildings.size() <= 400
+        && (!('troops' in data) || (data.troops is list && data.troops.size() <= 300))
+        && (!('roads' in data) || (data.roads is list && data.roads.size() <= 1500))
+        && (!('removedRes' in data) || (data.removedRes is list && data.removedRes.size() <= 1500))
+        && (!('killedM' in data) || (data.killedM is list && data.killedM.size() <= 1500))
+        && (!('removedEnemyCastles' in data) || (data.removedEnemyCastles is list && data.removedEnemyCastles.size() <= 500))
+        && (!('kingdom' in data) || data.kingdom is map)
+        && (!('trainingQueue' in data) || (data.trainingQueue is list && data.trainingQueue.size() <= 50))
+        && (!('upgradeJobs' in data) || (data.upgradeJobs is list && data.upgradeJobs.size() <= 50))
+        && (!('settings' in data) || data.settings is map)
+        && (!('quests' in data) || data.quests is map)
+        && (!('worldLandmarks' in data) || data.worldLandmarks is map)
+        && (!('dashboard' in data) || data.dashboard is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ─── /users/{userId} (Public Ruler Summary — No PII) ───
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoUrl', 'allianceName', 'kingdomName',
+          'rulerLevel', 'castleLevel', 'totalPower', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // ─── /users/{userId}/private/{docId} (Strict Owner-Only PII) ───
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // ─── /users/{userId}/saves/{saveId} (Owner-Only Kingdom Cloud Save) ───
+      match /saves/{saveId} {
+        allow get: if isValidId(userId) && isValidId(saveId) && saveId == 'main' && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isValidId(saveId)
+          && saveId == 'main'
+          && isOwner(userId)
+          && isValidKingdomSave(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(saveId)
+          && saveId == 'main'
+          && isOwner(userId)
+          && isValidKingdomSave(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'version', 'seed', 'savedAt', 'castleLevel', 'kills',
+            'timeModeIdx', 'weather', 'showGrid', 'res', 'garrison', 'cam',
+            'buildings', 'troops', 'roads', 'removedRes', 'killedM',
+            'removedEnemyCastles', 'kingdom', 'trainingQueue', 'upgradeJobs',
+            'settings', 'quests', 'worldLandmarks', 'dashboard', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(saveId) && saveId == 'main' && isOwner(userId);
+      }
+    }
+  }
+}

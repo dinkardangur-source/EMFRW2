@@ -1,11 +1,38 @@
-<div align="center">
+# EMFRW2 — Empire of the Rising Towers
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**Developed by Dinkar**
 
-  <h1>Built with AI Studio</h2>
+A 3D isometric medieval kingdom strategy game inspired by Nepalese Himalayan architecture, featuring a 2048×2048 world map, articulated 3D Magar Infantry, Limbu Archers, and Thakuri Cavalry, interactive Kingdom dashboards, Firebase Google Sign-In/Sign-Off with cloud saves, and a 4-era animated 3D game-history login portal.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Starter Kingdom Pack
+Every new ruler account begins with:
+- **10,000** Food, Wood, Stone, and Gold
+- **100** Blue Crystals
+- **100** each of Level 1 T1 **Magar Infantry**, **Limbu Archers**, and **Thakuri Cavalry**
+- **Level 1** Royal Castle
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Building the Android APK (`EMFRW2-debug.apk`)
 
-</div>
+This repository includes a **Capacitor** setup (`capacitor.config.ts`) and an automated **GitHub Actions** workflow (`.github/workflows/build-android-apk.yml`):
+
+1. Push this project to your GitHub repository **`EMFRW2`**.
+2. Open the **Actions** tab in GitHub and wait for **Build Android APK (EMFRW2)** to finish (or click **Run workflow** manually).
+3. Under the finished workflow run, download **`EMFRW2-Android-APK`** and extract **`EMFRW2-debug.apk`**.
+4. Transfer `EMFRW2-debug.apk` to your Android device and install it (enable *Install unknown apps* if prompted).
+
+### Local Android Build (Optional)
+If you have Node.js 20+, Java 17+, and Android Studio installed locally:
+
+```bash
+npm install
+npm run build
+npx cap add android
+npx cap sync android
+npx cap open android
+```
+
+---
+
+*Note: Before opening Firebase cloud saves to the public, review `firestore.rules` and ensure your APK/domain origins are configured in Firebase Authentication Authorized Domains.*
+
+**© 2026 Dinkar — EMFRW2 (Empire of the Rising Towers)**

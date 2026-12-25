@@ -1,0 +1,184 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public ruler summary stored at /users/{userId}. Strictly excludes PII such as email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "allianceName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "kingdomName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "rulerLevel": {
+          "type": "integer"
+        },
+        "castleLevel": {
+          "type": "integer"
+        },
+        "totalPower": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "castleLevel", "rulerLevel", "totalPower", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document accessible strictly by its owner at /users/{userId}/private/info.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "KingdomSave": {
+      "title": "KingdomSave",
+      "description": "Full account kingdom state persisted at /users/{userId}/saves/main using native Firestore maps and lists.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "savedAt": {
+          "type": "integer"
+        },
+        "castleLevel": {
+          "type": "integer"
+        },
+        "kills": {
+          "type": "integer"
+        },
+        "timeModeIdx": {
+          "type": "integer"
+        },
+        "weather": {
+          "type": "string",
+          "enum": ["clear", "rain", "snow"]
+        },
+        "showGrid": {
+          "type": "boolean"
+        },
+        "res": {
+          "type": "object"
+        },
+        "garrison": {
+          "type": "object"
+        },
+        "cam": {
+          "type": "object"
+        },
+        "buildings": {
+          "type": "array"
+        },
+        "troops": {
+          "type": "array"
+        },
+        "roads": {
+          "type": "array"
+        },
+        "removedRes": {
+          "type": "array"
+        },
+        "killedM": {
+          "type": "array"
+        },
+        "removedEnemyCastles": {
+          "type": "array"
+        },
+        "kingdom": {
+          "type": "object"
+        },
+        "trainingQueue": {
+          "type": "array"
+        },
+        "upgradeJobs": {
+          "type": "array"
+        },
+        "settings": {
+          "type": "object"
+        },
+        "quests": {
+          "type": "object"
+        },
+        "worldLandmarks": {
+          "type": "object"
+        },
+        "dashboard": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "version", "seed", "savedAt", "castleLevel", "res", "garrison", "buildings", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public ruler profile metadata excluding email/PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only PII document holding the ruler's verified email."
+    },
+    "/users/{userId}/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/KingdomSave" },
+      "description": "Owner-only persistent kingdom save document (saveId = 'main')."
+    }
+  }
+}

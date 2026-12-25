@@ -1,0 +1,8 @@
+{
+  "name": "Remix Empire of the Rising War 2",
+  "description": "A 2048x2048 2D tile strategy world with 3D Nepalese-inspired castles, crystal towers, animated troops, monsters, resource gathering, and localStorage auto-save.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
