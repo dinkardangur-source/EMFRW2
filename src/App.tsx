@@ -1264,7 +1264,10 @@ export default function App() {
       const engine = new RealmEngine(mount, fx, {
         onSnapshot: (next) => setSnap(next),
         onToast: showToast,
-        onReady: () => setReady(true),
+        onReady: () => {
+          setReady(true);
+          sfx.coronationFanfare();
+        },
         onError: (msg) => setErrorMsg(msg),
         onWorldEvent: handleWorldEvent,
         useExplicitInitialSave: true,
@@ -1296,7 +1299,7 @@ export default function App() {
     if (eng) {
       eng.setAudioMuted(!latestSnapRef.current.audioMuted);
     } else {
-      sfx.enabled = latestSnapRef.current.audioMuted;
+      sfx.setEnabled(latestSnapRef.current.audioMuted);
     }
   }, []);
 
@@ -1306,6 +1309,23 @@ export default function App() {
     if (eng) {
       eng.setMusicMuted(!latestSnapRef.current.musicMuted);
     }
+  }, []);
+
+  // Unlock background Himalayan theme on first user gesture and play studio UI click on buttons
+  useEffect(() => {
+    sfx.bindAutoUnlock();
+    const onGlobalClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest?.('button');
+      if (btn && !btn.hasAttribute('disabled')) {
+        sfx.init();
+        sfx.click();
+      }
+    };
+    window.addEventListener('click', onGlobalClick, true);
+    return () => {
+      window.removeEventListener('click', onGlobalClick, true);
+    };
   }, []);
 
   useEffect(() => {

@@ -151,6 +151,30 @@ export function SaveModal({
               className="w-full h-1.5 rounded-lg appearance-none bg-[#120b07] cursor-pointer"
               style={{ accentColor: '#f7d06b' }}
             />
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (snap.audioMuted) engine.setAudioMuted(false);
+                  if (snap.musicMuted) engine.setMusicMuted(false);
+                  sfx.playThemeNow();
+                }}
+                className="py-1 rounded bg-[#2d2110] hover:bg-[#3f2e16] border border-[#f7d272]/50 text-[10px] font-semibold text-[#ffe49c] cursor-pointer"
+              >
+                Play Himalayan Theme
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (snap.audioMuted) engine.setAudioMuted(false);
+                  if (snap.musicMuted) engine.setMusicMuted(false);
+                  sfx.coronationFanfare();
+                }}
+                className="py-1 rounded bg-[#2c1a40] hover:bg-[#3b2356] border border-[#e9d5ff]/50 text-[10px] font-semibold text-[#f5d0fe] cursor-pointer"
+              >
+                Play Fanfare
+              </button>
+            </div>
             <div className="grid grid-cols-3 gap-1.5 pt-0.5">
               <button
                 type="button"
