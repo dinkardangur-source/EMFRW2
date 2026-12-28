@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Backpack, Bookmark, RotateCw, X } from 'lucide-react';
+import { Backpack, Bookmark, Download, RotateCw, X } from 'lucide-react';
 import { AuthPortal3D } from './components/AuthPortal3D';
 import { BookmarksPanel } from './components/BookmarksPanel';
 import { BuildDock } from './components/BuildDock';
@@ -51,14 +51,32 @@ import {
   writeDashboardState,
 } from './game/dashboardSystems';
 import {
+  APP_VERSION,
+  ReleaseInfo,
+  checkLatestGithubRelease,
+  formatBytesMb,
+  readUpdateConfig,
+  shouldAutoCheck,
+  triggerApkDownload,
+  writeUpdateConfig,
+} from './game/appUpdates';
+import {
+  UserBackupRecord,
+  consumeGoogleRedirectResult,
   deleteCloudKingdom,
+  deriveAllianceStatus,
   ensureUserDocs,
   formatAuthError,
+  isNativeAndroidApp,
   loadCloudKingdom,
+  loadLatestUserBackup,
   onAuthChange,
+  readLocalBackupRecord,
   saveCloudKingdom,
   signInWithGoogle,
   signOutAccount,
+  writeLocalBackupRecord,
+  writeUserBackup,
 } from './game/firebase';
 import {
   MailItem,
@@ -103,6 +121,7 @@ import {
   STARTER_CASTLE_LEVEL,
   STARTER_GARRISON,
   STARTER_RESOURCES,
+  clearSavedGame,
   getSpeedUpCrystalCost,
 } from './game/types';
 import {
@@ -238,9 +257,15 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [cloudLoaded, setCloudLoaded] = useState(false);
+  const [localMode, setLocalMode] = useState(false);
   const [engineSessionKey, setEngineSessionKey] = useState(0);
   const [signedOffOnce, setSignedOffOnce] = useState(false);
   const [lastSignedOffName, setLastSignedOffName] = useState<string | null>(null);
+  const [backupInfo, setBackupInfo] = useState<UserBackupRecord | null>(() => readLocalBackupRecord());
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<ReleaseInfo | null>(null);
+  const [dismissedUpdateTag, setDismissedUpdateTag] = useState<string | null>(() => readUpdateConfig().dismissedTag || null);
+  const isNativeApk = isNativeAndroidApp();
   const [isPortraitPhone, setIsPortraitPhone] = useState(false);
   const [hideRotateHint, setHideRotateHint] = useState(false);
   const cloudSaveRef = useRef<SavePayload | null>(null);
@@ -1079,6 +1104,7 @@ export default function App() {
   // Firebase Auth listener & per-account cloud kingdom loader
   useEffect(() => {
     let active = true;
+    void consumeGoogleRedirectResult();
     const unsub = onAuthChange(async (nextUser) => {
       if (!active) return;
       if (cloudSaveTimerRef.current !== null) {
@@ -1096,6 +1122,7 @@ export default function App() {
         setAuthReady(true);
         return;
       }
+      setLocalMode(false);
       setAuthReady(true);
       setCloudLoaded(false);
       setReady(false);
@@ -1125,6 +1152,9 @@ export default function App() {
         }
         setSnap(INITIAL_SNAP);
         setEngineSessionKey((k) => k + 1);
+        void loadLatestUserBackup(nextUser.uid).then((rec) => {
+          if (active && rec) setBackupInfo(rec);
+        });
         setCloudLoaded(true);
       } catch (err) {
         if (!active) return;
@@ -1136,6 +1166,30 @@ export default function App() {
     return () => {
       active = false;
       unsub();
+    };
+  }, []);
+
+  // Permanent GitHub Release auto-update checker (bound to dinkardangur-source/EMFRW2)
+  useEffect(() => {
+    let active = true;
+    const runCheck = async (force = false) => {
+      const cfg = readUpdateConfig();
+      if (!cfg.autoCheck) return;
+      if (!force && !shouldAutoCheck(cfg)) return;
+      const res = await checkLatestGithubRelease(cfg.repo, APP_VERSION);
+      writeUpdateConfig({ ...cfg, lastCheckedAt: Date.now() });
+      if (active && res.ok) {
+        setAvailableUpdate(res.release);
+      }
+    };
+    void runCheck(true);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void runCheck(false);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, []);
 
@@ -1159,7 +1213,28 @@ export default function App() {
         totalPower: pwr,
         allianceName: curDash.profile.allianceName,
         kingdomName: curDash.profile.kingdomName,
+        accountState: 'active',
       }).catch(() => { /* logged in handleFirestoreError */ });
+      void writeUserBackup(curUser, {
+        displayName: curDash.profile.rulerName || curUser.displayName || 'Himalayan Ruler',
+        accountState: 'active',
+        allianceName: curDash.profile.allianceName,
+        kingdomName: curDash.profile.kingdomName,
+        castleLevel: cLevel,
+        rulerLevel: rLevel,
+        totalPower: pwr,
+        kills: curSnap.kills || 0,
+        res: payload.res,
+        garrison: payload.garrison || curSnap.garrison,
+        troopTotal:
+          curSnap.troopCount +
+          (curSnap.garrison.magar || 0) +
+          (curSnap.garrison.limbu || 0) +
+          (curSnap.garrison.thakuri || 0),
+        reason: 'auto_sync',
+      })
+        .then((rec) => setBackupInfo(rec))
+        .catch(() => { /* logged in handleFirestoreError */ });
     }, 2500);
   }, []);
 
@@ -1175,6 +1250,20 @@ export default function App() {
       setAuthBusy(false);
     }
   }, []);
+
+  const handlePlayOffline = useCallback(() => {
+    setAuthError(null);
+    setErrorMsg('');
+    setSignedOffOnce(false);
+    cloudSaveRef.current = null;
+    hasSaved.current = false;
+    setDash(readDashboardState());
+    setSnap(INITIAL_SNAP);
+    setReady(false);
+    setEngineSessionKey((k) => k + 1);
+    setLocalMode(true);
+    showToast('Playing in Device Mode — progress saves automatically on this phone.');
+  }, [showToast]);
 
   const handleSignOff = useCallback(async () => {
     const activeUser = userRef.current;
@@ -1199,23 +1288,140 @@ export default function App() {
           totalPower: pwr,
           allianceName: curDash.profile.allianceName,
           kingdomName: curDash.profile.kingdomName,
+          accountState: 'signed_off',
         });
+        const rec = await writeUserBackup(activeUser, {
+          displayName: curDash.profile.rulerName || activeUser.displayName || 'Himalayan Ruler',
+          accountState: 'signed_off',
+          allianceName: curDash.profile.allianceName,
+          kingdomName: curDash.profile.kingdomName,
+          castleLevel: cLevel,
+          rulerLevel: rLevel,
+          totalPower: pwr,
+          kills: curSnap.kills || 0,
+          res: payload.res,
+          garrison: payload.garrison || curSnap.garrison,
+          troopTotal:
+            curSnap.troopCount +
+            (curSnap.garrison.magar || 0) +
+            (curSnap.garrison.limbu || 0) +
+            (curSnap.garrison.thakuri || 0),
+          reason: 'sign_off',
+        });
+        setBackupInfo(rec);
       } catch {
         // Proceed with sign out even if offline
       }
+    } else if (localMode && engineRef.current) {
+      engineRef.current.saveGameNow(false);
+      const curDash = latestDashRef.current;
+      const curSnap = latestSnapRef.current;
+      const al = deriveAllianceStatus(curDash.profile.allianceName);
+      const rec: UserBackupRecord = {
+        uid: 'local-device',
+        backupId: 'latest',
+        displayName: curDash.profile.rulerName,
+        accountState: 'signed_off',
+        allianceJoined: al.allianceJoined,
+        allianceName: al.allianceName,
+        allianceTag: al.allianceTag,
+        kingdomName: curDash.profile.kingdomName,
+        castleLevel: Math.max(1, curSnap.citadelLevel || 1),
+        rulerLevel: Math.max(1, (curSnap.citadelLevel || 1) * 4),
+        totalPower: curSnap.kingdomPower + computeEquipmentBonuses(curDash.equipped).power,
+        kills: curSnap.kills || 0,
+        troopTotal: curSnap.troopCount + curSnap.garrison.magar + curSnap.garrison.limbu + curSnap.garrison.thakuri,
+        res: { ...curSnap.res },
+        garrison: { ...curSnap.garrison },
+        appVersion: APP_VERSION,
+        reason: 'sign_off',
+        updatedAtMs: Date.now(),
+      };
+      writeLocalBackupRecord(rec);
+      setBackupInfo(rec);
     }
     engineRef.current?.dispose();
     engineRef.current = null;
     setReady(false);
     setCloudLoaded(false);
+    setLocalMode(false);
     setLastSignedOffName(displayName);
     setSignedOffOnce(true);
-    try {
-      await signOutAccount();
-    } catch {
-      setUser(null);
+    if (activeUser) {
+      try {
+        await signOutAccount();
+      } catch {
+        setUser(null);
+      }
     }
-  }, [closeAllOverlays]);
+  }, [closeAllOverlays, localMode]);
+
+  const handleBackupNow = useCallback(async () => {
+    setBackupBusy(true);
+    try {
+      const activeUser = userRef.current;
+      const curDash = latestDashRef.current;
+      const curSnap = latestSnapRef.current;
+      const cLevel = Math.max(1, curSnap.citadelLevel || 1);
+      const rLevel = Math.max(1, cLevel * 4 + Math.floor(Object.values(curDash.techLevels).reduce((a, b) => a + b, 0) / 2));
+      const pwr = curSnap.kingdomPower + computeEquipmentBonuses(curDash.equipped).power;
+      const troopTotal =
+        curSnap.troopCount +
+        (curSnap.garrison.magar || 0) +
+        (curSnap.garrison.limbu || 0) +
+        (curSnap.garrison.thakuri || 0);
+      if (activeUser && engineRef.current) {
+        const payload = engineRef.current.serializeSave();
+        await saveCloudKingdom(activeUser.uid, payload, curDash, cLevel);
+        const rec = await writeUserBackup(activeUser, {
+          displayName: curDash.profile.rulerName || activeUser.displayName || 'Himalayan Ruler',
+          accountState: 'active',
+          allianceName: curDash.profile.allianceName,
+          kingdomName: curDash.profile.kingdomName,
+          castleLevel: cLevel,
+          rulerLevel: rLevel,
+          totalPower: pwr,
+          kills: curSnap.kills || 0,
+          res: payload.res,
+          garrison: payload.garrison || curSnap.garrison,
+          troopTotal,
+          reason: 'manual_backup',
+        });
+        setBackupInfo(rec);
+        showToast('Permanent cloud backup saved (UID, resources, state & alliance status).');
+      } else {
+        engineRef.current?.saveGameNow(false);
+        const al = deriveAllianceStatus(curDash.profile.allianceName);
+        const rec: UserBackupRecord = {
+          uid: 'local-device',
+          backupId: 'latest',
+          displayName: curDash.profile.rulerName,
+          accountState: 'active',
+          allianceJoined: al.allianceJoined,
+          allianceName: al.allianceName,
+          allianceTag: al.allianceTag,
+          kingdomName: curDash.profile.kingdomName,
+          castleLevel: cLevel,
+          rulerLevel: rLevel,
+          totalPower: pwr,
+          kills: curSnap.kills || 0,
+          troopTotal,
+          res: { ...curSnap.res },
+          garrison: { ...curSnap.garrison },
+          appVersion: APP_VERSION,
+          reason: 'manual_backup',
+          updatedAtMs: Date.now(),
+        };
+        writeLocalBackupRecord(rec);
+        setBackupInfo(rec);
+        showToast('Device backup saved (state, resources & alliance status).');
+      }
+    } catch {
+      showToast('Could not complete cloud backup right now. Check connection.');
+    } finally {
+      setBackupBusy(false);
+    }
+  }, [showToast]);
 
   const handleResetWorld = useCallback(async () => {
     const activeUser = userRef.current;
@@ -1226,10 +1432,39 @@ export default function App() {
     closeAllOverlays();
     if (activeUser) {
       try {
+        const curDash = latestDashRef.current;
+        const curSnap = latestSnapRef.current;
+        const cLevel = Math.max(1, curSnap.citadelLevel || 1);
+        const rLevel = Math.max(1, cLevel * 4 + Math.floor(Object.values(curDash.techLevels).reduce((a, b) => a + b, 0) / 2));
+        const pwr = curSnap.kingdomPower + computeEquipmentBonuses(curDash.equipped).power;
+        await writeUserBackup(activeUser, {
+          displayName: curDash.profile.rulerName || activeUser.displayName || 'Himalayan Ruler',
+          accountState: 'reset',
+          allianceName: curDash.profile.allianceName,
+          kingdomName: curDash.profile.kingdomName,
+          castleLevel: cLevel,
+          rulerLevel: rLevel,
+          totalPower: pwr,
+          kills: curSnap.kills || 0,
+          res: curSnap.res,
+          garrison: curSnap.garrison,
+          troopTotal:
+            curSnap.troopCount +
+            (curSnap.garrison.magar || 0) +
+            (curSnap.garrison.limbu || 0) +
+            (curSnap.garrison.thakuri || 0),
+          reason: 'pre_reset',
+        });
+      } catch {
+        // Continue reset even if pre-reset backup fails offline
+      }
+      try {
         await deleteCloudKingdom(activeUser.uid);
       } catch {
         // Ignore if doc did not exist yet
       }
+    } else if (localMode) {
+      clearSavedGame();
     }
     try {
       window.localStorage.removeItem('empire_of_2048_dashboards_v1');
@@ -1251,11 +1486,12 @@ export default function App() {
     setReady(false);
     setEngineSessionKey((k) => k + 1);
     showToast('Kingdom reset with 10K resources, 100 Crystals, 100×3 T1 troops & Castle Lv.1!');
-  }, [closeAllOverlays, showToast]);
+  }, [closeAllOverlays, showToast, localMode]);
 
-  // Mount RealmEngine strictly AFTER Firebase Auth + Cloud Save check resolves
+  // Mount RealmEngine strictly AFTER Firebase Auth + Cloud Save check resolves OR Device Mode starts
   useEffect(() => {
-    if (!authReady || !user || !cloudLoaded) return;
+    const canEnter = Boolean((user && cloudLoaded) || localMode);
+    if (!authReady || !canEnter) return;
     const mount = mountRef.current;
     const fx = fxRef.current;
     if (!mount || !fx) return;
@@ -1270,9 +1506,9 @@ export default function App() {
         },
         onError: (msg) => setErrorMsg(msg),
         onWorldEvent: handleWorldEvent,
-        useExplicitInitialSave: true,
-        initialSave: cloudSaveRef.current,
-        onCloudSave: scheduleCloudSave,
+        useExplicitInitialSave: !localMode,
+        initialSave: localMode ? null : cloudSaveRef.current,
+        onCloudSave: localMode ? undefined : scheduleCloudSave,
         onResetWorld: () => {
           void handleResetWorld();
         },
@@ -1291,7 +1527,7 @@ export default function App() {
       engineRef.current?.dispose();
       engineRef.current = null;
     };
-  }, [authReady, user, cloudLoaded, engineSessionKey, showToast, handleWorldEvent, scheduleCloudSave, handleResetWorld]);
+  }, [authReady, user, cloudLoaded, localMode, engineSessionKey, showToast, handleWorldEvent, scheduleCloudSave, handleResetWorld]);
 
   const handleToggleAudio = useCallback(() => {
     sfx.init();
@@ -1367,26 +1603,30 @@ export default function App() {
       {/* Screen-space floating damage numbers & HP bars */}
       <div ref={fxRef} className="fixed inset-0 z-10 pointer-events-none overflow-hidden" />
 
-      {(!authReady || !user || !cloudLoaded) && (
+      {(!authReady || ((!user || !cloudLoaded) && !localMode)) && (
         <AuthPortal3D
           mode={!authReady || (user && !cloudLoaded) ? 'loading_cloud' : signedOffOnce ? 'signed_off' : 'login'}
           busy={authBusy || !authReady}
           errorMsg={authError}
           lastSignedOffName={lastSignedOffName}
+          isNativeApk={isNativeApk}
           onSignIn={() => { void handleSignIn(); }}
+          onPlayOffline={handlePlayOffline}
         />
       )}
 
-      {user && cloudLoaded && !ready && !errorMsg && (
+      {((user && cloudLoaded) || localMode) && !ready && !errorMsg && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-[#0b111c] px-6 text-center">
           <div className="spinner-ring" />
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#f6d37b] tracking-wide">
             Empire of the Rising Towers
           </h1>
           <p className="text-sm text-slate-300 max-w-md leading-relaxed">
-            {hasSaved.current
-              ? 'Restoring your 2048×2048 cloud kingdom, citadel, towers, and troops.'
-              : 'Forging your Level 1 Castle with 10,000 of each resource, 100 Blue Crystals, and 100 each T1 Lv.1 troops.'}
+            {localMode
+              ? 'Loading your 2048×2048 kingdom saved on this device.'
+              : hasSaved.current
+                ? 'Restoring your 2048×2048 cloud kingdom, citadel, towers, and troops.'
+                : 'Forging your Level 1 Castle with 10,000 of each resource, 100 Blue Crystals, and 100 each T1 Lv.1 troops.'}
           </p>
         </div>
       )}
@@ -1793,10 +2033,66 @@ export default function App() {
                 void handleResetWorld();
               }}
               onSignOff={() => { void handleSignOff(); }}
+              userUid={user?.uid ?? null}
+              backupInfo={backupInfo}
+              backupBusy={backupBusy}
+              onBackupNow={() => { void handleBackupNow(); }}
+              initialRelease={availableUpdate}
               onClose={() => setActiveModal(null)}
             />
           )}
         </>
+      )}
+
+      {/* Automatic GitHub Android APK Update Notification Banner */}
+      {availableUpdate?.isNewer && dismissedUpdateTag !== availableUpdate.tagName && (
+        <div
+          role="alert"
+          className="fixed z-50 left-1/2 -translate-x-1/2 hud-surface rounded-xl border-2 border-[#facc15] px-3 py-2 flex items-center gap-2.5 max-w-[94vw] shadow-[0_10px_28px_rgba(0,0,0,0.65)]"
+          style={{ top: 'max(50px, calc(env(safe-area-inset-top) + 46px))' }}
+        >
+          <Download className="w-4 h-4 text-[#fde047] shrink-0 animate-bounce" />
+          <div className="min-w-0 leading-tight">
+            <div className="font-display text-[11.5px] font-bold text-[#ffe49c] whitespace-nowrap">
+              Update {availableUpdate.tagName} Available
+            </div>
+            <div className="text-[9.5px] text-[#e5cfa8] font-mono-num truncate">
+              v{APP_VERSION} → v{availableUpdate.version}
+              {availableUpdate.apkSizeBytes > 0 ? ` · ${formatBytesMb(availableUpdate.apkSizeBytes)}` : ''}
+            </div>
+          </div>
+          {availableUpdate.apkUrl ? (
+            <button
+              type="button"
+              onClick={() => triggerApkDownload(availableUpdate.apkUrl!, 'EMFRW2-debug.apk')}
+              className="ornate-btn-gold rounded-lg px-2.5 py-1 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3 h-3" />
+              <span>Download</span>
+            </button>
+          ) : (
+            <a
+              href={availableUpdate.htmlUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ornate-btn-gold rounded-lg px-2.5 py-1 text-[10.5px] font-bold whitespace-nowrap shrink-0"
+            >
+              Download
+            </a>
+          )}
+          <button
+            type="button"
+            aria-label="Dismiss update notification"
+            onClick={() => {
+              const cfg = readUpdateConfig();
+              writeUpdateConfig({ ...cfg, dismissedTag: availableUpdate.tagName });
+              setDismissedUpdateTag(availableUpdate.tagName);
+            }}
+            className="text-[#c8b08a] hover:text-white p-0.5 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
 
       {isPortraitPhone && !hideRotateHint && (

@@ -46,7 +46,7 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
           VITE_APP_BUILD: ${{ github.run_number }}
-          VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_GITHUB_REPO: ${{ github.repository || 'dinkardangur-source/EMFRW2' }}
         run: npm run build
 
       - name: Initialize & sync Capacitor Android project

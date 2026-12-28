@@ -36,13 +36,17 @@ service cloud.firestore {
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'castleLevel', 'rulerLevel', 'totalPower', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'photoUrl', 'allianceName', 'kingdomName',
-          'rulerLevel', 'castleLevel', 'totalPower', 'createdAt', 'updatedAt'
+          'uid', 'displayName', 'photoUrl', 'allianceJoined', 'allianceName',
+          'allianceTag', 'accountState', 'kingdomName', 'rulerLevel',
+          'castleLevel', 'totalPower', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64
         && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && (!('allianceJoined' in data) || data.allianceJoined is bool)
         && (!('allianceName' in data) || (data.allianceName is string && data.allianceName.size() <= 64))
+        && (!('allianceTag' in data) || (data.allianceTag is string && data.allianceTag.size() <= 16))
+        && (!('accountState' in data) || (data.accountState is string && data.accountState in ['active', 'signed_off', 'reset']))
         && (!('kingdomName' in data) || (data.kingdomName is string && data.kingdomName.size() <= 64))
         && data.rulerLevel is int && data.rulerLevel >= 1 && data.rulerLevel <= 999
         && data.castleLevel is int && data.castleLevel >= 1 && data.castleLevel <= 100
@@ -122,6 +126,40 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserBackup(data, userId, backupId) {
+      return data.keys().hasAll([
+          'uid', 'backupId', 'displayName', 'accountState', 'allianceJoined',
+          'allianceName', 'allianceTag', 'kingdomName', 'castleLevel', 'rulerLevel',
+          'totalPower', 'kills', 'troopTotal', 'res', 'garrison', 'appVersion',
+          'reason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'backupId', 'displayName', 'accountState', 'allianceJoined',
+          'allianceName', 'allianceTag', 'kingdomName', 'castleLevel', 'rulerLevel',
+          'totalPower', 'kills', 'troopTotal', 'res', 'garrison', 'appVersion',
+          'reason', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.backupId is string && data.backupId == backupId && isValidId(data.backupId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64
+        && data.accountState is string && data.accountState in ['active', 'signed_off', 'reset']
+        && data.allianceJoined is bool
+        && data.allianceName is string && data.allianceName.size() <= 64
+        && data.allianceTag is string && data.allianceTag.size() <= 16
+        && data.kingdomName is string && data.kingdomName.size() <= 64
+        && data.castleLevel is int && data.castleLevel >= 1 && data.castleLevel <= 100
+        && data.rulerLevel is int && data.rulerLevel >= 1 && data.rulerLevel <= 999
+        && data.totalPower is int && data.totalPower >= 0 && data.totalPower <= 1000000000
+        && data.kills is int && data.kills >= 0 && data.kills <= 100000000
+        && data.troopTotal is int && data.troopTotal >= 0 && data.troopTotal <= 10000000
+        && isValidResourceMap(data.res)
+        && isValidGarrisonMap(data.garrison)
+        && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32
+        && data.reason is string && data.reason in ['auto_sync', 'sign_off', 'manual_backup', 'pre_reset']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ─── /users/{userId} (Public Ruler Summary — No PII) ───
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -138,8 +176,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'photoUrl', 'allianceName', 'kingdomName',
-          'rulerLevel', 'castleLevel', 'totalPower', 'updatedAt'
+          'displayName', 'photoUrl', 'allianceJoined', 'allianceName',
+          'allianceTag', 'accountState', 'kingdomName', 'rulerLevel',
+          'castleLevel', 'totalPower', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -193,6 +232,34 @@ service cloud.firestore {
             'settings', 'quests', 'worldLandmarks', 'dashboard', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(saveId) && saveId == 'main' && isOwner(userId);
+      }
+
+      // ─── /users/{userId}/backups/{backupId} (Permanent Non-Deletable Backups) ───
+      match /backups/{backupId} {
+        allow get: if isValidId(userId) && isValidId(backupId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(backupId)
+          && isOwner(userId)
+          && isValidUserBackup(incoming(), userId, backupId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(backupId)
+          && backupId == 'latest'
+          && isOwner(userId)
+          && isValidUserBackup(incoming(), userId, backupId)
+          && incoming().uid == existing().uid
+          && incoming().backupId == existing().backupId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'accountState', 'allianceJoined', 'allianceName',
+            'allianceTag', 'kingdomName', 'castleLevel', 'rulerLevel',
+            'totalPower', 'kills', 'troopTotal', 'res', 'garrison',
+            'appVersion', 'reason', 'updatedAt'
+          ]);
+        allow delete: if false;
       }
     }
   }

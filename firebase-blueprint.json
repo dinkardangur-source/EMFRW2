@@ -19,9 +19,20 @@
           "type": "string",
           "maxLength": 512
         },
+        "allianceJoined": {
+          "type": "boolean"
+        },
         "allianceName": {
           "type": "string",
           "maxLength": 64
+        },
+        "allianceTag": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "accountState": {
+          "type": "string",
+          "enum": ["active", "signed_off", "reset"]
         },
         "kingdomName": {
           "type": "string",
@@ -165,12 +176,96 @@
         }
       },
       "required": ["uid", "version", "seed", "savedAt", "castleLevel", "res", "garrison", "buildings", "createdAt", "updatedAt"]
+    },
+    "UserBackup": {
+      "title": "UserBackup",
+      "description": "Permanent non-deletable backup snapshot of a user's UID, state, resources, troops, and alliance membership (joined or not joined). Strictly excludes PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "backupId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "accountState": {
+          "type": "string",
+          "enum": ["active", "signed_off", "reset"]
+        },
+        "allianceJoined": {
+          "type": "boolean"
+        },
+        "allianceName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "allianceTag": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "kingdomName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "castleLevel": {
+          "type": "integer"
+        },
+        "rulerLevel": {
+          "type": "integer"
+        },
+        "totalPower": {
+          "type": "integer"
+        },
+        "kills": {
+          "type": "integer"
+        },
+        "troopTotal": {
+          "type": "integer"
+        },
+        "res": {
+          "type": "object"
+        },
+        "garrison": {
+          "type": "object"
+        },
+        "appVersion": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["auto_sync", "sign_off", "manual_backup", "pre_reset"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid", "backupId", "displayName", "accountState", "allianceJoined",
+        "allianceName", "allianceTag", "kingdomName", "castleLevel", "rulerLevel",
+        "totalPower", "kills", "troopTotal", "res", "garrison", "appVersion",
+        "reason", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Public ruler profile metadata excluding email/PII."
+      "description": "Public ruler profile metadata excluding email/PII, including allianceJoined and accountState."
     },
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
@@ -179,6 +274,10 @@
     "/users/{userId}/saves/{saveId}": {
       "schema": { "$ref": "#/entities/KingdomSave" },
       "description": "Owner-only persistent kingdom save document (saveId = 'main')."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/UserBackup" },
+      "description": "Permanent non-deletable owner-only backups capturing UID, state, resources, garrison, and alliance status."
     }
   }
 }

@@ -10,6 +10,7 @@ import {
   Gem,
   LogIn,
   Shield,
+  Smartphone,
   Sparkles,
   Swords,
 } from 'lucide-react';
@@ -26,7 +27,9 @@ interface AuthPortal3DProps {
   busy?: boolean;
   errorMsg?: string | null;
   lastSignedOffName?: string | null;
+  isNativeApk?: boolean;
   onSignIn: () => void;
+  onPlayOffline?: () => void;
 }
 
 interface EraMeta {
@@ -161,7 +164,9 @@ export function AuthPortal3D({
   busy = false,
   errorMsg,
   lastSignedOffName,
+  isNativeApk = false,
   onSignIn,
+  onPlayOffline,
 }: AuthPortal3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const eraRef = useRef(0);
@@ -756,25 +761,49 @@ export function AuthPortal3D({
                     <span>Restoring Kingdom...</span>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={onSignIn}
-                    className="ornate-btn-gold rounded-xl px-5 py-2.5 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <LogIn className="w-4 h-4" />
-                    <span>
-                      {busy
-                        ? 'Connecting...'
-                        : isSignedOff
-                          ? 'Log In Again with Google'
-                          : 'Sign In with Google'}
-                    </span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {onPlayOffline && (isNativeApk || !!errorMsg) && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={onPlayOffline}
+                        className={`${
+                          isNativeApk ? 'ornate-btn-gold' : 'ornate-btn-active'
+                        } rounded-xl px-4 py-2.5 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap`}
+                      >
+                        <Smartphone className="w-4 h-4" />
+                        <span>{isSignedOff ? 'Continue on Device' : 'Play on Device'}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={onSignIn}
+                      className={`${
+                        isNativeApk && onPlayOffline ? 'ornate-btn text-[#e5cfa8]' : 'ornate-btn-gold'
+                      } rounded-xl px-4 py-2.5 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap`}
+                    >
+                      <LogIn className="w-4 h-4" />
+                      <span>
+                        {busy
+                          ? 'Connecting...'
+                          : isSignedOff
+                            ? 'Log In with Google'
+                            : 'Sign In with Google'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {isNativeApk && !errorMsg && (
+                  <div className="text-[10px] text-[#bae6fd] font-medium max-w-sm sm:text-right leading-snug">
+                    Android APK saves your kingdom directly on this device. Google OAuth is blocked inside embedded WebViews.
+                  </div>
                 )}
 
                 {errorMsg && (
-                  <div className="text-[11px] text-[#fca5a5] font-medium max-w-xs sm:text-right">
+                  <div className="text-[11px] text-[#fca5a5] font-medium max-w-sm sm:text-right leading-snug">
                     {errorMsg}
                   </div>
                 )}

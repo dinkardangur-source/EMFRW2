@@ -1,10 +1,15 @@
+import { Capacitor } from '@capacitor/core';
 import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   User,
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import {
@@ -17,14 +22,97 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { APP_VERSION } from './appUpdates';
 import { DashboardState } from './dashboardSystems';
 import { SavePayload } from './types';
+
+export type AccountState = 'active' | 'signed_off' | 'reset';
+export type BackupReason = 'auto_sync' | 'sign_off' | 'manual_backup' | 'pre_reset';
+
+export interface UserBackupRecord {
+  uid: string;
+  backupId: string;
+  displayName: string;
+  accountState: AccountState;
+  allianceJoined: boolean;
+  allianceName: string;
+  allianceTag: string;
+  kingdomName: string;
+  castleLevel: number;
+  rulerLevel: number;
+  totalPower: number;
+  kills: number;
+  troopTotal: number;
+  res: { food: number; wood: number; stone: number; gold: number; crystal: number };
+  garrison: { magar: number; limbu: number; thakuri: number };
+  appVersion: string;
+  reason: BackupReason;
+  updatedAtMs: number;
+}
+
+const LOCAL_BACKUP_KEY = 'emfrw2_local_backup_v1';
+
+/** Deterministically determines whether a player has joined an alliance or not. */
+export function deriveAllianceStatus(rawName?: string): {
+  allianceJoined: boolean;
+  allianceName: string;
+  allianceTag: string;
+} {
+  const cleaned = (rawName || '').trim().slice(0, 64);
+  const lower = cleaned.toLowerCase();
+  const isUnjoined =
+    !cleaned ||
+    lower === 'none' ||
+    lower === 'no alliance' ||
+    lower === 'unaffiliated' ||
+    lower === 'solo' ||
+    lower === 'not joined';
+  if (isUnjoined) {
+    return { allianceJoined: false, allianceName: 'None', allianceTag: '' };
+  }
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  const tag =
+    words.length >= 2
+      ? words.slice(0, 4).map((w) => w[0].toUpperCase()).join('')
+      : cleaned.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase();
+  return { allianceJoined: true, allianceName: cleaned, allianceTag: tag.slice(0, 16) };
+}
+
+export function writeLocalBackupRecord(record: UserBackupRecord): void {
+  try {
+    window.localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readLocalBackupRecord(): UserBackupRecord | null {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserBackupRecord;
+    return parsed && typeof parsed.uid === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Non-fatal fallback to default auth persistence
+});
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function isNativeAndroidApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -94,9 +182,37 @@ export function onAuthChange(cb: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, cb);
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+export async function consumeGoogleRedirectResult(): Promise<User | null> {
+  if (isNativeAndroidApp()) return null;
+  try {
+    const res = await getRedirectResult(auth);
+    return res?.user ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function signInWithGoogle(): Promise<User | null> {
+  if (isNativeAndroidApp()) {
+    throw new Error('NATIVE_WEBVIEW_GOOGLE_BLOCKED');
+  }
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    return cred.user;
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code || '';
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      msg.includes('popup-blocked') ||
+      msg.includes('operation-not-supported-in-this-environment')
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signOutAccount(): Promise<void> {
@@ -104,12 +220,32 @@ export async function signOutAccount(): Promise<void> {
 }
 
 export function formatAuthError(err: unknown): string {
+  const code = (err as { code?: string } | null)?.code || '';
   const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes('popup-closed-by-user')) return 'Sign-in window closed before completing login.';
-  if (msg.includes('popup-blocked')) return 'Popup blocked by browser. Allow popups for this site and retry.';
-  if (msg.includes('network-request-failed')) return 'Network unavailable. Check your connection and try again.';
-  if (msg.includes('cancelled-popup-request')) return 'Sign-in cancelled. Please click Sign in again.';
-  return 'Could not sign in right now. Please try again.';
+  if (msg.includes('NATIVE_WEBVIEW_GOOGLE_BLOCKED') || msg.includes('disallowed_useragent')) {
+    return 'Google blocks OAuth inside Android APK WebViews. Tap "Play on Device" to play & save locally, or open the web link in Chrome for Google Cloud Login.';
+  }
+  if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+    return 'This domain is not authorized for Google Sign-In in Firebase Console (auth/unauthorized-domain). Tap "Play on Device" to play locally.';
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment' || msg.includes('operation-not-supported-in-this-environment')) {
+    return 'Google popup login is not supported in this Android/browser view. Tap "Play on Device" to play locally.';
+  }
+  if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+    return 'Sign-in window closed before completing login.';
+  }
+  if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+    return 'Popup blocked by browser. Redirecting to Google Sign-In or allow popups and retry.';
+  }
+  if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+    return 'Network unavailable. Check your connection or tap "Play on Device".';
+  }
+  if (code === 'auth/cancelled-popup-request' || msg.includes('cancelled-popup-request')) {
+    return 'Sign-in cancelled. Please tap Sign in again.';
+  }
+  return code
+    ? `Could not sign in (${code}). Tap "Play on Device" to play locally.`
+    : 'Could not sign in right now. Tap "Play on Device" to play locally.';
 }
 
 /** Converts SavePayload into Firestore-safe native maps (avoiding nested arrays like [x, y]). */
@@ -259,7 +395,14 @@ function fromFirestoreSave(data: Record<string, unknown>): {
 
 export async function ensureUserDocs(
   user: User,
-  summary: { rulerLevel: number; castleLevel: number; totalPower: number; allianceName?: string; kingdomName?: string },
+  summary: {
+    rulerLevel: number;
+    castleLevel: number;
+    totalPower: number;
+    allianceName?: string;
+    kingdomName?: string;
+    accountState?: AccountState;
+  },
 ): Promise<void> {
   const uid = user.uid;
   const profilePath = `users/${uid}`;
@@ -267,6 +410,11 @@ export async function ensureUserDocs(
   const displayName = (user.displayName || 'Himalayan Ruler').trim().slice(0, 64) || 'Himalayan Ruler';
   const photoUrl = (user.photoURL || '').slice(0, 512);
   const email = (user.email || '').slice(0, 254);
+  const al = deriveAllianceStatus(summary.allianceName);
+  const accountState: AccountState =
+    summary.accountState === 'signed_off' || summary.accountState === 'reset'
+      ? summary.accountState
+      : 'active';
 
   try {
     const profileRef = doc(db, 'users', uid);
@@ -276,7 +424,10 @@ export async function ensureUserDocs(
         uid,
         displayName,
         photoUrl,
-        allianceName: (summary.allianceName || 'Himalayan Guard').slice(0, 64),
+        allianceJoined: al.allianceJoined,
+        allianceName: al.allianceName,
+        allianceTag: al.allianceTag,
+        accountState,
         kingdomName: (summary.kingdomName || 'Rising Towers').slice(0, 64),
         rulerLevel: Math.max(1, Math.min(999, Math.floor(summary.rulerLevel || 1))),
         castleLevel: Math.max(1, Math.min(100, Math.floor(summary.castleLevel || 1))),
@@ -290,7 +441,10 @@ export async function ensureUserDocs(
         {
           displayName,
           photoUrl,
-          allianceName: (summary.allianceName || 'Himalayan Guard').slice(0, 64),
+          allianceJoined: al.allianceJoined,
+          allianceName: al.allianceName,
+          allianceTag: al.allianceTag,
+          accountState,
           kingdomName: (summary.kingdomName || 'Rising Towers').slice(0, 64),
           rulerLevel: Math.max(1, Math.min(999, Math.floor(summary.rulerLevel || 1))),
           castleLevel: Math.max(1, Math.min(100, Math.floor(summary.castleLevel || 1))),
@@ -369,6 +523,165 @@ export async function saveCloudKingdom(
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function writeUserBackup(
+  user: User,
+  input: {
+    displayName?: string;
+    accountState: AccountState;
+    allianceName?: string;
+    kingdomName?: string;
+    castleLevel: number;
+    rulerLevel: number;
+    totalPower: number;
+    kills: number;
+    res: { food: number; wood: number; stone: number; gold: number; crystal: number };
+    garrison: { magar: number; limbu: number; thakuri: number };
+    troopTotal?: number;
+    reason: BackupReason;
+  },
+): Promise<UserBackupRecord> {
+  const uid = user.uid;
+  const al = deriveAllianceStatus(input.allianceName);
+  const safeRes = {
+    food: Math.max(0, Math.min(1_000_000_000, Number(input.res?.food) || 0)),
+    wood: Math.max(0, Math.min(1_000_000_000, Number(input.res?.wood) || 0)),
+    stone: Math.max(0, Math.min(1_000_000_000, Number(input.res?.stone) || 0)),
+    gold: Math.max(0, Math.min(1_000_000_000, Number(input.res?.gold) || 0)),
+    crystal: Math.max(0, Math.min(100_000_000, Number(input.res?.crystal) || 0)),
+  };
+  const safeGarrison = {
+    magar: Math.max(0, Math.min(1_000_000, Math.floor(input.garrison?.magar || 0))),
+    limbu: Math.max(0, Math.min(1_000_000, Math.floor(input.garrison?.limbu || 0))),
+    thakuri: Math.max(0, Math.min(1_000_000, Math.floor(input.garrison?.thakuri || 0))),
+  };
+  const garrisonSum = safeGarrison.magar + safeGarrison.limbu + safeGarrison.thakuri;
+  const safeDisplayName =
+    (input.displayName || user.displayName || 'Himalayan Ruler').trim().slice(0, 64) || 'Himalayan Ruler';
+  const safeKingdomName = (input.kingdomName || 'Rising Towers').trim().slice(0, 64) || 'Rising Towers';
+  const safeVersion = (APP_VERSION || '1.0.0').slice(0, 32);
+  const safeCastle = Math.max(1, Math.min(100, Math.floor(input.castleLevel || 1)));
+  const safeRuler = Math.max(1, Math.min(999, Math.floor(input.rulerLevel || 1)));
+  const safePower = Math.max(0, Math.min(1_000_000_000, Math.floor(input.totalPower || 0)));
+  const safeKills = Math.max(0, Math.min(100_000_000, Math.floor(input.kills || 0)));
+  const safeTroopTotal = Math.max(
+    garrisonSum,
+    Math.min(10_000_000, Math.floor(input.troopTotal || garrisonSum)),
+  );
+  const nowMs = Date.now();
+
+  const buildPayload = (backupId: string, isCreate: boolean, existingCreatedAt?: unknown) => ({
+    uid,
+    backupId,
+    displayName: safeDisplayName,
+    accountState: input.accountState,
+    allianceJoined: al.allianceJoined,
+    allianceName: al.allianceName,
+    allianceTag: al.allianceTag,
+    kingdomName: safeKingdomName,
+    castleLevel: safeCastle,
+    rulerLevel: safeRuler,
+    totalPower: safePower,
+    kills: safeKills,
+    troopTotal: safeTroopTotal,
+    res: safeRes,
+    garrison: safeGarrison,
+    appVersion: safeVersion,
+    reason: input.reason,
+    createdAt: isCreate ? serverTimestamp() : existingCreatedAt,
+    updatedAt: serverTimestamp(),
+  });
+
+  const latestPath = `users/${uid}/backups/latest`;
+  try {
+    const latestRef = doc(db, 'users', uid, 'backups', 'latest');
+    const existing = await getDoc(latestRef);
+    if (!existing.exists()) {
+      await setDoc(latestRef, buildPayload('latest', true));
+    } else {
+      await setDoc(latestRef, buildPayload('latest', false, existing.data().createdAt));
+    }
+
+    // Create an immutable point-in-time snapshot on critical lifecycle events
+    if (input.reason === 'sign_off' || input.reason === 'manual_backup' || input.reason === 'pre_reset') {
+      const snapId = `snap_${nowMs}`;
+      const snapRef = doc(db, 'users', uid, 'backups', snapId);
+      await setDoc(snapRef, buildPayload(snapId, true));
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, latestPath);
+  }
+
+  const record: UserBackupRecord = {
+    uid,
+    backupId: 'latest',
+    displayName: safeDisplayName,
+    accountState: input.accountState,
+    allianceJoined: al.allianceJoined,
+    allianceName: al.allianceName,
+    allianceTag: al.allianceTag,
+    kingdomName: safeKingdomName,
+    castleLevel: safeCastle,
+    rulerLevel: safeRuler,
+    totalPower: safePower,
+    kills: safeKills,
+    troopTotal: safeTroopTotal,
+    res: safeRes,
+    garrison: safeGarrison,
+    appVersion: safeVersion,
+    reason: input.reason,
+    updatedAtMs: nowMs,
+  };
+  writeLocalBackupRecord(record);
+  return record;
+}
+
+export async function loadLatestUserBackup(uid: string): Promise<UserBackupRecord | null> {
+  const path = `users/${uid}/backups/latest`;
+  try {
+    const ref = doc(db, 'users', uid, 'backups', 'latest');
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const d = snap.data() as Record<string, unknown>;
+    const updated = d.updatedAt as { toMillis?: () => number } | undefined;
+    return {
+      uid: String(d.uid || uid),
+      backupId: String(d.backupId || 'latest'),
+      displayName: String(d.displayName || 'Himalayan Ruler'),
+      accountState:
+        d.accountState === 'signed_off' || d.accountState === 'reset' ? d.accountState : 'active',
+      allianceJoined: Boolean(d.allianceJoined),
+      allianceName: String(d.allianceName || 'None'),
+      allianceTag: String(d.allianceTag || ''),
+      kingdomName: String(d.kingdomName || 'Rising Towers'),
+      castleLevel: Number(d.castleLevel) || 1,
+      rulerLevel: Number(d.rulerLevel) || 1,
+      totalPower: Number(d.totalPower) || 0,
+      kills: Number(d.kills) || 0,
+      troopTotal: Number(d.troopTotal) || 0,
+      res: (d.res as UserBackupRecord['res']) || {
+        food: 0,
+        wood: 0,
+        stone: 0,
+        gold: 0,
+        crystal: 0,
+      },
+      garrison: (d.garrison as UserBackupRecord['garrison']) || {
+        magar: 0,
+        limbu: 0,
+        thakuri: 0,
+      },
+      appVersion: String(d.appVersion || APP_VERSION),
+      reason:
+        d.reason === 'sign_off' || d.reason === 'manual_backup' || d.reason === 'pre_reset'
+          ? d.reason
+          : 'auto_sync',
+      updatedAtMs: typeof updated?.toMillis === 'function' ? updated.toMillis() : Date.now(),
+    };
+  } catch {
+    return readLocalBackupRecord();
   }
 }
 

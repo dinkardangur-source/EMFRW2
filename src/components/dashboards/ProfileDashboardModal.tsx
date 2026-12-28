@@ -4,6 +4,7 @@ import {
   Check,
   CheckCheck,
   Crown,
+  Database,
   Download,
   Edit3,
   FileText,
@@ -25,13 +26,19 @@ import {
 import {
   APP_BUILD,
   APP_VERSION,
+  DEFAULT_GITHUB_REPO,
   DEVELOPER_NAME,
   ReleaseInfo,
   checkLatestGithubRelease,
   formatBytesMb,
   readUpdateConfig,
+  triggerApkDownload,
   writeUpdateConfig,
 } from '../../game/appUpdates';
+import {
+  UserBackupRecord,
+  deriveAllianceStatus,
+} from '../../game/firebase';
 import {
   ACHIEVEMENT_DEFS,
   DashboardState,
@@ -71,6 +78,11 @@ interface ProfileDashboardModalProps {
   onJumpToMailCoords?: (x: number, y: number) => void;
   onResetKingdom: () => void;
   onSignOff?: () => void;
+  userUid?: string | null;
+  backupInfo?: UserBackupRecord | null;
+  backupBusy?: boolean;
+  onBackupNow?: () => void;
+  initialRelease?: ReleaseInfo | null;
   onClose: () => void;
 }
 
@@ -95,6 +107,11 @@ export function ProfileDashboardModal({
   onJumpToMailCoords,
   onResetKingdom,
   onSignOff,
+  userUid = null,
+  backupInfo = null,
+  backupBusy = false,
+  onBackupNow,
+  initialRelease = null,
   onClose,
 }: ProfileDashboardModalProps) {
   const [tab, setTab] = useState<ProfileTabId>(initialTab);
@@ -107,7 +124,7 @@ export function ProfileDashboardModal({
   const [updCfg, setUpdCfg] = useState(() => readUpdateConfig());
   const [repoDraft, setRepoDraft] = useState(() => readUpdateConfig().repo);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(null);
+  const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(initialRelease);
   const [updateError, setUpdateError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -526,6 +543,82 @@ export function ProfileDashboardModal({
                   </div>
                 )}
 
+                {/* Permanent Account Backup DB Card (UID, State, Resources & Alliance Joined/Not Joined) */}
+                {(() => {
+                  const al = deriveAllianceStatus(dash.profile.allianceName);
+                  const displayUid = userUid || backupInfo?.uid || 'local-device';
+                  const stateLabel =
+                    backupInfo?.accountState === 'signed_off'
+                      ? 'Signed Off'
+                      : backupInfo?.accountState === 'reset'
+                        ? 'Reset Snapshot'
+                        : 'Active';
+                  return (
+                    <div className="ornate-card rounded-xl p-3 flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Database className="w-4 h-4 text-[#7dd3fc] shrink-0" />
+                          <div>
+                            <div className="font-display text-xs font-bold text-[#ffe49c]">
+                              Permanent Kingdom Backup DB
+                            </div>
+                            <div className="text-[10px] text-[#c8b08a] font-mono-num truncate max-w-[220px]">
+                              UID: {displayUid}
+                            </div>
+                          </div>
+                        </div>
+                        {onBackupNow && (
+                          <button
+                            type="button"
+                            disabled={backupBusy}
+                            onClick={onBackupNow}
+                            className="ornate-btn rounded-lg px-2.5 py-1 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${backupBusy ? 'animate-spin' : ''}`} />
+                            <span>{backupBusy ? 'Backing up...' : 'Backup Now'}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10.5px]">
+                        <div className="rounded-lg bg-[#140c07]/90 border border-[#d6a244]/30 px-2 py-1">
+                          <div className="text-[9px] uppercase text-[#c8b08a]">State</div>
+                          <div className="font-bold text-[#86efac]">{stateLabel}</div>
+                        </div>
+                        <div className="rounded-lg bg-[#140c07]/90 border border-[#d6a244]/30 px-2 py-1">
+                          <div className="text-[9px] uppercase text-[#c8b08a]">Alliance</div>
+                          <div className={`font-bold truncate ${al.allianceJoined ? 'text-[#93c5fd]' : 'text-[#fde68a]'}`}>
+                            {al.allianceJoined ? `Joined (${al.allianceTag})` : 'Not Joined'}
+                          </div>
+                        </div>
+                        <div className="rounded-lg bg-[#140c07]/90 border border-[#d6a244]/30 px-2 py-1">
+                          <div className="text-[9px] uppercase text-[#c8b08a]">Castle / Troops</div>
+                          <div className="font-mono-num font-bold text-[#ffe49c]">
+                            Lv.{snap.citadelLevel} · {snap.troopCount + snap.garrison.magar + snap.garrison.limbu + snap.garrison.thakuri}
+                          </div>
+                        </div>
+                        <div className="rounded-lg bg-[#140c07]/90 border border-[#d6a244]/30 px-2 py-1">
+                          <div className="text-[9px] uppercase text-[#c8b08a]">Resources</div>
+                          <div className="font-mono-num font-bold text-[#fde68a] truncate">
+                            {Math.floor(snap.res.gold).toLocaleString()}G · {Math.floor(snap.res.crystal)}C
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[9.5px] text-[#c8b08a]">
+                        <span>
+                          {backupInfo
+                            ? `Last backup: ${new Date(backupInfo.updatedAtMs).toLocaleString()} (${backupInfo.reason.replace('_', ' ')})`
+                            : 'Auto-backup activates on cloud sync, sign-off, reset, or manual save.'}
+                        </span>
+                        <span className="text-[#93c5fd]">
+                          {userUid ? 'Cloud Firestore (Non-deletable)' : 'Device Local Mirror'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* Game Updates & Release APK Auto-Updater */}
                 <div className="ornate-card rounded-xl p-3 flex flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -561,10 +654,22 @@ export function ProfileDashboardModal({
                       type="text"
                       value={repoDraft}
                       onChange={(e) => setRepoDraft(e.target.value)}
-                      placeholder="owner/EMFRW2 (e.g. dinkar/EMFRW2)"
+                      placeholder={DEFAULT_GITHUB_REPO}
                       aria-label="GitHub repository for updates"
                       className="ornate-input flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-mono-num text-[#ffe49c] select-text"
                     />
+                    {repoDraft.trim().toLowerCase() !== DEFAULT_GITHUB_REPO.toLowerCase() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRepoDraft(DEFAULT_GITHUB_REPO);
+                          void runUpdateCheck(DEFAULT_GITHUB_REPO);
+                        }}
+                        className="ornate-btn rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        Official
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={checkingUpdate}
@@ -613,16 +718,14 @@ export function ProfileDashboardModal({
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         {releaseInfo.apkUrl ? (
-                          <a
-                            href={releaseInfo.apkUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            download
-                            className="ornate-btn-gold rounded-lg px-3 py-1.5 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap"
+                          <button
+                            type="button"
+                            onClick={() => triggerApkDownload(releaseInfo.apkUrl!, 'EMFRW2-debug.apk')}
+                            className="ornate-btn-gold rounded-lg px-3 py-1.5 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span>Download APK</span>
-                          </a>
+                          </button>
                         ) : (
                           <a
                             href={releaseInfo.htmlUrl}
