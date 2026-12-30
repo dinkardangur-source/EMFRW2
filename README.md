@@ -36,3 +36,19 @@ npx cap open android
 *Note: Before opening Firebase cloud saves to the public, review `firestore.rules` and ensure your APK/domain origins are configured in Firebase Authentication Authorized Domains.*
 
 **© 2026 Dinkar — EMFRW2 (Empire of the Rising Towers)**
+
+### Procedural visual polish
+
+The mainland now uses organically shaded terrain swatches and stable tile variants, plus shared procedural albedo and height textures for wood, foliage, masonry, stone and metal. Oak and alpine tree silhouettes are refined with curved branches and layered crowns. These assets are generated locally, with no additional external downloads. Resource geometry is shared by kind across streamed chunks.
+
+Combat, mining, construction and kingdom rewards use bounded instanced sparks and expanding color pulses. Low graphics uses fewer sparks and skips extra surface bump sampling; switching orientation no longer resets the chosen resolution cap. Game balance, map coordinates, building footprints and save formats are unchanged.
+
+Verification from the project root:
+
+```bash
+npm run lint
+node --import tsx --test src/game/*.test.ts
+npm run build
+```
+
+Before publishing an Android update, verify play-on-device mode, world/kingdom navigation, mining and combat feedback, summoning, and save persistence on a physical Android device. Compare performance at Low, Medium and High graphics settings.

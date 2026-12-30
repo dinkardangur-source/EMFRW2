@@ -4,6 +4,7 @@ import { SHRINE_TIER_META, ShrineTier } from './worldSearch';
 import { buildMagarInfantryRig } from './magarRig';
 import { buildLimbuArcherRig } from './limbuRig';
 import { buildThakuriCavalryRig } from './thakuriRig';
+import { createSurfaceTextures, type SurfaceKind } from './surfaceTextures';
 
 export interface GlowingEntry {
   mat: THREE.MeshStandardMaterial;
@@ -73,17 +74,51 @@ export function animateWaveFlags(
 export class ModelLibrary {
   private matCache = new Map<string, THREE.MeshStandardMaterial>();
   private texCache = new Map<string, THREE.CanvasTexture>();
+  private resourceTemplates = new Map<string, THREE.Group>();
+  private surfaceDetail = true;
+  private surfaceBumps = new Map<THREE.MeshStandardMaterial, THREE.Texture>();
   readonly glowing: GlowingEntry[] = [];
 
   stdMat(key: string, opts: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
     const existing = this.matCache.get(key);
     if (existing) return existing;
+    // Reuse a tiny procedural albedo/height pair across all assets of each surface type.
+    // Explicit art textures (for example the citadel masonry and roof tiles) take precedence.
+    const surface: SurfaceKind | undefined = /trunk|rootFlare/i.test(key) ? 'bark'
+      : /leaf|pine|bush|wheat|cactus/i.test(key) ? 'foliage'
+      : /stone|rock|plinth|brick|terra|stucco/i.test(key) ? 'stone'
+      : /wood|timber|fence/i.test(key) ? 'timber'
+      : /steel|goldOre|bGold|citGold|lmGold/i.test(key) ? 'metal'
+      : /soil/i.test(key) ? 'soil' : undefined;
+    let relief: THREE.Texture | undefined;
+    if (surface && !opts.map && !opts.bumpMap && !opts.normalMap) {
+      const colorKey = `surface-${surface}-color`, bumpKey = `surface-${surface}-bump`;
+      if (!this.texCache.has(colorKey)) {
+        const textures = createSurfaceTextures(surface);
+        this.texCache.set(colorKey, textures.color);
+        this.texCache.set(bumpKey, textures.bump);
+      }
+      relief = this.texCache.get(bumpKey);
+      opts = { ...opts, map: this.texCache.get(colorKey), bumpMap: this.surfaceDetail ? relief : null,
+        bumpScale: surface === 'metal' ? 0.016 : surface === 'foliage' ? 0.045 : 0.075 };
+    }
     const mat = new THREE.MeshStandardMaterial(opts);
+    if (relief) this.surfaceBumps.set(mat, relief);
     if (opts.emissive && opts.emissive !== 0x000000) {
       this.glowing.push({ mat, base: opts.emissiveIntensity ?? 0.7 });
     }
     this.matCache.set(key, mat);
     return mat;
+  }
+
+  /** Low graphics retains painted albedo but skips extra per-fragment bump sampling. */
+  setSurfaceDetail(enabled: boolean): void {
+    if (this.surfaceDetail === enabled) return;
+    this.surfaceDetail = enabled;
+    for (const [mat, bump] of this.surfaceBumps) {
+      mat.bumpMap = enabled ? bump : null;
+      mat.needsUpdate = true;
+    }
   }
 
   private enableShadow(obj: THREE.Object3D, cast = true, receive = true): THREE.Group {
@@ -320,36 +355,56 @@ export class ModelLibrary {
   }
 
   dispose(): void {
+    // Resource instances share template geometries. Dispose each exactly once at shutdown.
+    const geometries = new Set<THREE.BufferGeometry>();
+    for (const template of this.resourceTemplates.values()) template.traverse(obj => {
+      if (obj instanceof THREE.Mesh) geometries.add(obj.geometry);
+    });
+    geometries.forEach(g => g.dispose());
+    this.resourceTemplates.clear();
     this.matCache.forEach((m) => m.dispose());
     this.matCache.clear();
+    this.surfaceBumps.clear();
     this.texCache.forEach((t) => t.dispose());
     this.texCache.clear();
   }
 
   createResourceMesh(kind: string): THREE.Group {
+    const cached = this.resourceTemplates.get(kind);
+    if (cached) return cached.clone(true);
     const g = new THREE.Group();
     if (kind === 'oak') {
       const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.11, 0.17, 0.85, 7),
+        new THREE.CylinderGeometry(0.085, 0.18, 0.95, 10, 3),
         this.stdMat('trunk', { color: 0x6b4728, roughness: 0.94, metalness: 0.02 }),
       );
-      trunk.position.y = 0.425;
+      trunk.position.y = 0.475;
       const rootFlare = new THREE.Mesh(
         new THREE.ConeGeometry(0.24, 0.2, 6),
         this.stdMat('trunk', { color: 0x6b4728, roughness: 0.94 }),
       );
       rootFlare.position.y = 0.08;
       const leafMat = this.stdMat('oakLeaf', { color: 0x3b8f38, roughness: 0.82 });
-      const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 0), leafMat);
+      const c1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.46, 1), leafMat);
       c1.position.set(0, 1.05, 0);
       const c2 = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.32, 0),
+        new THREE.IcosahedronGeometry(0.32, 1),
         this.stdMat('oakLeaf2', { color: 0x4ea845, roughness: 0.78 }),
       );
       c2.position.set(0.22, 1.24, 0.15);
-      const c3 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.3, 0), leafMat);
+      const c3 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.30, 1), leafMat);
       c3.position.set(-0.22, 0.96, -0.14);
+      c1.scale.set(1.22, 0.82, 1.05);
+      c2.scale.set(0.95, 0.9, 1.15);
+      c3.scale.set(1.15, 0.85, 0.9);
       g.add(trunk, rootFlare, c1, c2, c3);
+      // Forked branches break the toy-like silhouette while keeping the original footprint.
+      for (const side of [-1, 1]) {
+        const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.065, 0.43, 7), trunk.material);
+        branch.position.set(side * 0.16, 0.72, 0.02);
+        branch.rotation.z = -side * 0.62;
+        g.add(branch);
+      }
     } else if (kind === 'pine' || kind === 'snowpine') {
       const trunk = new THREE.Mesh(
         new THREE.CylinderGeometry(0.08, 0.14, 0.72, 6),
@@ -362,8 +417,10 @@ export class ModelLibrary {
         roughness: kind === 'snowpine' ? 0.65 : 0.88,
       });
       for (let i = 0; i < 3; i++) {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.48 - i * 0.11, 0.68, 7), pMat);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.48 - i * 0.11, 0.68, 12, 2), pMat);
         cone.position.y = 0.76 + i * 0.38;
+        cone.rotation.y = i * 0.62;
+        cone.scale.set(1, 1, 0.91 + i * 0.04);
         g.add(cone);
       }
       if (kind === 'snowpine') {
@@ -496,7 +553,9 @@ export class ModelLibrary {
       postR.position.x = 0.4;
       g.add(bale, railN, postL, postR);
     }
-    return this.enableShadow(g, true, true);
+    this.enableShadow(g, true, true);
+    this.resourceTemplates.set(kind, g);
+    return g.clone(true);
   }
 
   createBuildingMesh(type: BuildingType, isEnemy = false): THREE.Group {
