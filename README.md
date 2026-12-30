@@ -52,3 +52,7 @@ npm run build
 ```
 
 Before publishing an Android update, verify play-on-device mode, world/kingdom navigation, mining and combat feedback, summoning, and save persistence on a physical Android device. Compare performance at Low, Medium and High graphics settings.
+
+### Himalayan realism pass
+
+A continuous, vertex-colored Himalayan height field now surrounds the courtyard, with layered ridges, slope-dependent rock and snow, and instanced conifers. The entire playable fortress plateau and gate approach remain flat. The mainland castle has weathered Newar-style brick, timber bracing, slate-colored swept roofs and muted bronze details. Forest resources use irregular canopies and denser pine branch whorls. The fire dragon now has a curved body, tapered animated tail, horns, finger bones and flapping membrane wings. Ground contact shadows are instanced and remain visible when dynamic shadows are disabled. The default grid is hidden; existing saved grid preferences and the G toggle remain supported. No world positions, combat values, progression or save schema changed.

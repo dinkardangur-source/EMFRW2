@@ -182,7 +182,7 @@ export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = size;
       const ctx = canvas.getContext('2d')!;
-      const hex = BIOME_INFO[i].color;
+      const hex = i === TileType.GRASS ? 0x627e42 : i === TileType.FOREST ? 0x415c34 : BIOME_INFO[i].color;
       const base = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
       const salt = seed + i * 171 + v * 7919;
       const water = i === TileType.WATER || i === TileType.DEEP_WATER;

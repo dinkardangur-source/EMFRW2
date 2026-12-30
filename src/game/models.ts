@@ -5,6 +5,7 @@ import { buildMagarInfantryRig } from './magarRig';
 import { buildLimbuArcherRig } from './limbuRig';
 import { buildThakuriCavalryRig } from './thakuriRig';
 import { createSurfaceTextures, type SurfaceKind } from './surfaceTextures';
+import { heritageRoofGeometry, canopyGeometry } from './heritageGeometry';
 
 export interface GlowingEntry {
   mat: THREE.MeshStandardMaterial;
@@ -129,6 +130,36 @@ export class ModelLibrary {
       }
     });
     return obj as THREE.Group;
+  }
+
+  private getHistoricBrickTexture(): THREE.CanvasTexture {
+    const key='heritageBrick';const cached=this.texCache.get(key);if(cached)return cached;
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=256;const ctx=canvas.getContext('2d')!;
+    let seed=1889; const rnd=()=>{seed=(seed*48271)%2147483647;return seed/2147483647;};
+    ctx.fillStyle='#514536';ctx.fillRect(0,0,256,256);
+    for(let r=0;r<12;r++)for(let c=-1;c<7;c++){
+      const x=c*44+(r%2)*22,y=r*22;const shade=100+Math.floor(rnd()*38);
+      ctx.fillStyle=`rgb(${shade+37},${shade-11},${shade-27})`;ctx.fillRect(x+1.5,y+1.5,41,18.2);
+      ctx.fillStyle='rgba(245,190,139,.22)';ctx.fillRect(x+2,y+1.5,40,1.6);
+      ctx.fillStyle='rgba(37,24,15,.28)';ctx.fillRect(x+2,y+17.8,40,1.7);
+      for(let i=0;i<24;i++){ctx.fillStyle=rnd()>.5?'rgba(35,22,14,.14)':'rgba(245,198,140,.12)';ctx.fillRect(x+2+rnd()*40,y+3+rnd()*14,1+rnd()*3,1);}
+    }
+    const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.repeat.set(1.4,1.2);tex.anisotropy=4;this.texCache.set(key,tex);return tex;
+  }
+
+  private getHistoricRoofTexture(enemy:boolean):THREE.CanvasTexture {
+    const key=`heritageRoof-${enemy}`;const cached=this.texCache.get(key);if(cached)return cached;
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=256;const ctx=canvas.getContext('2d')!;
+    let seed=2719; const rnd=()=>{seed=(seed*48271)%2147483647;return seed/2147483647;};
+    ctx.fillStyle=enemy?'#422922':'#243138';ctx.fillRect(0,0,256,256);
+    for(let r=0;r<13;r++)for(let c=-1;c<13;c++){
+      const x=c*22+(r%2)*11,y=r*20;const v=Math.floor(rnd()*19);
+      const grad=ctx.createLinearGradient(x,y,x+20,y);grad.addColorStop(0,enemy?'#56352b':'#26393d');
+      grad.addColorStop(.4,enemy?`rgb(${106+v},${66+v},${44+v})`:`rgb(${50+v},${70+v},${77+v})`);grad.addColorStop(1,enemy?'#583328':'#24363b');
+      ctx.fillStyle=grad;ctx.fillRect(x+1,y+1,20,18);
+      ctx.fillStyle='rgba(0,0,0,.34)';ctx.fillRect(x+1,y+17,20,2);ctx.fillStyle='rgba(230,215,171,.17)';ctx.fillRect(x+2,y+2,18,1);
+    }
+    const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.anisotropy=4;this.texCache.set(key,tex);return tex;
   }
 
   private getCastleMasonryTexture(): THREE.CanvasTexture {
@@ -384,20 +415,22 @@ export class ModelLibrary {
         this.stdMat('trunk', { color: 0x6b4728, roughness: 0.94 }),
       );
       rootFlare.position.y = 0.08;
-      const leafMat = this.stdMat('oakLeaf', { color: 0x3b8f38, roughness: 0.82 });
-      const c1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.46, 1), leafMat);
+      const leafMat = this.stdMat('oakLeaf', { color: 0x45633a, roughness: 0.88, vertexColors:true });
+      const c1 = new THREE.Mesh(canopyGeometry(0.46,1), leafMat);
       c1.position.set(0, 1.05, 0);
       const c2 = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(0.32, 1),
-        this.stdMat('oakLeaf2', { color: 0x4ea845, roughness: 0.78 }),
+        canopyGeometry(0.32,2),
+        this.stdMat('oakLeaf2', { color: 0x68804b, roughness: 0.88, vertexColors:true }),
       );
       c2.position.set(0.22, 1.24, 0.15);
-      const c3 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.30, 1), leafMat);
+      const c3 = new THREE.Mesh(canopyGeometry(0.30,3), leafMat);
       c3.position.set(-0.22, 0.96, -0.14);
       c1.scale.set(1.22, 0.82, 1.05);
       c2.scale.set(0.95, 0.9, 1.15);
       c3.scale.set(1.15, 0.85, 0.9);
       g.add(trunk, rootFlare, c1, c2, c3);
+      const crownTip=new THREE.Mesh(canopyGeometry(.26,4),leafMat);crownTip.position.set(-.08,1.43,-.08);g.add(crownTip);
+      const flankLobe=new THREE.Mesh(canopyGeometry(.23,5),leafMat);flankLobe.position.set(.33,.99,-.08);g.add(flankLobe);
       // Forked branches break the toy-like silhouette while keeping the original footprint.
       for (const side of [-1, 1]) {
         const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.065, 0.43, 7), trunk.material);
@@ -413,12 +446,12 @@ export class ModelLibrary {
       trunk.position.y = 0.36;
       g.add(trunk);
       const pMat = this.stdMat(`pine_${kind}`, {
-        color: kind === 'snowpine' ? 0xd9eef7 : 0x266235,
+        color: kind === 'snowpine' ? 0xd3e0dc : 0x305a38,
         roughness: kind === 'snowpine' ? 0.65 : 0.88,
       });
-      for (let i = 0; i < 3; i++) {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.48 - i * 0.11, 0.68, 12, 2), pMat);
-        cone.position.y = 0.76 + i * 0.38;
+      for (let i = 0; i < 5; i++) {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.49 - i * 0.076, 0.62, 12, 2), pMat);
+        cone.position.y = 0.68 + i * 0.265;
         cone.rotation.y = i * 0.62;
         cone.scale.set(1, 1, 0.91 + i * 0.04);
         g.add(cone);
@@ -597,11 +630,11 @@ export class ModelLibrary {
     });
 
     if (type === 'citadel') {
-      // Reference-matched Royal Fairy-Tale Castle (Cerulean Blue/White/Gold for player; Crimson variant for enemy)
+      // Newar heritage castle: hand-weathered brick, timber, stone foundations and curved slate roofs.
       const ivoryMat = this.stdMat('citIvory', {
         color: 0xffffff,
-        map: this.getCastleMasonryTexture(),
-        roughness: 0.78,
+        map: this.getHistoricBrickTexture(),
+        roughness: 0.92,
         metalness: 0.04,
       });
       const stepGrey = this.stdMat('citStepGrey', { color: 0xbac0ca, roughness: 0.84, metalness: 0.05 });
@@ -613,20 +646,18 @@ export class ModelLibrary {
         metalness: 0.02,
       });
       const apronRimMat = this.stdMat('citApronRim', { color: 0xd4b97c, roughness: 0.72, metalness: 0.14 });
-      const roofTone = isEnemy ? 0xb53030 : 0x3f84d6;
+      const roofTone = isEnemy ? 0x85503c : 0x3c565f;
       const royalRoof = this.stdMat(`citRoof_${roofTone}`, {
-        color: roofTone,
-        roughness: 0.5,
-        metalness: 0.12,
-        flatShading: true,
+        color: 0xffffff, map:this.getHistoricRoofTexture(isEnemy),
+        roughness: 0.86,
+        metalness: 0.04, side:THREE.DoubleSide,
       });
       const royalRoofDark = this.stdMat(`citRoofDark_${roofTone}`, {
-        color: isEnemy ? 0x8e2121 : 0x2d69b3,
-        roughness: 0.54,
-        metalness: 0.12,
-        flatShading: true,
+        color: isEnemy ? 0x5e3628 : 0x34454a, map:this.getHistoricRoofTexture(isEnemy),
+        roughness: 0.88,
+        metalness: 0.04, side:THREE.DoubleSide,
       });
-      const goldTrim = this.stdMat('citGold', { color: 0xe6b942, metalness: 0.78, roughness: 0.28 });
+      const goldTrim = this.stdMat('citGold', { color: 0xb99450, metalness: 0.7, roughness: 0.39 });
       const warmTerra = this.stdMat('citTerra', { color: isEnemy ? 0x73322a : 0xc05c3e, roughness: 0.82 });
       const doorWood = this.stdMat('citDoorWood', { color: 0x9b5531, roughness: 0.78 });
       const doorSlit = this.stdMat('citDoorSlit', { color: 0x623018, roughness: 0.9 });
@@ -706,10 +737,8 @@ export class ModelLibrary {
       }
 
       // Lower sloped cerulean-blue gallery roof wrapping in front of the central keep
-      const lowerGalleryRoof = new THREE.Mesh(new THREE.ConeGeometry(1.52, 0.66, 4), royalRoofDark);
-      lowerGalleryRoof.position.set(0, 1.82, 0.04);
-      lowerGalleryRoof.rotation.y = Math.PI / 4;
-      lowerGalleryRoof.scale.set(1.12, 1, 0.94);
+      const lowerGalleryRoof = new THREE.Mesh(heritageRoofGeometry(2.48,2.18,.66,.65,.12), royalRoof);
+      lowerGalleryRoof.position.set(0, 1.49, 0.04);
       g.add(lowerGalleryRoof);
 
       // 4. Ornate Front Gatehouse (Arched wooden double door, crown crest, buttresses & twin banners)
@@ -775,6 +804,16 @@ export class ModelLibrary {
       const keepBody = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.18, 1.06), ivoryMat);
       keepBody.position.set(0, 2.18, -0.14);
       g.add(keepBody);
+      // Carved wood columns, horizontal cornices and diagonal timber struts under the eaves.
+      for(const x of [-.54,.54])for(const z of [-.65,.38]){
+        const post=new THREE.Mesh(new THREE.BoxGeometry(.09,1.18,.09),carvedWood);post.position.set(x,2.18,z);g.add(post);
+      }
+      for(const y of [1.65,2.71]){
+        const band=new THREE.Mesh(new THREE.BoxGeometry(1.23,.07,1.11),carvedWood);band.position.set(0,y,-.14);g.add(band);
+      }
+      for(const x of [-.38,0,.38])for(const side of [-1,1]){
+        const rafter=new THREE.Mesh(new THREE.BoxGeometry(.055,.28,.065),carvedWood);rafter.position.set(x,2.67,-.14+side*.58);rafter.rotation.x=side*.64;g.add(rafter);
+      }
 
       // Center ornate gold-framed stained-glass window + 2 flanking lancet windows on front & back
       for (const faceZ of [0.4, -0.68]) {
@@ -800,10 +839,8 @@ export class ModelLibrary {
       }
 
       // Main wide hipped royal-blue keep roof
-      const keepRoof = new THREE.Mesh(new THREE.ConeGeometry(1.18, 0.86, 4), royalRoof);
-      keepRoof.position.set(0, 3.16, -0.14);
-      keepRoof.rotation.y = Math.PI / 4;
-      keepRoof.scale.set(1.18, 1, 1.02);
+      const keepRoof = new THREE.Mesh(heritageRoofGeometry(1.95,1.70,.86,.42,.14), royalRoof);
+      keepRoof.position.set(0, 2.73, -0.14);
       const keepEave = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.08, 1.24), royalRoofDark);
       keepEave.position.set(0, 2.76, -0.14);
       g.add(keepEave, keepRoof);
@@ -842,8 +879,8 @@ export class ModelLibrary {
         shaft.position.y = 0.32 + ts.h * 0.5;
         const goldCollar = new THREE.Mesh(new THREE.CylinderGeometry(ts.r * 1.12, ts.r * 1.03, 0.14, 16), goldTrim);
         goldCollar.position.y = 0.32 + ts.h + 0.03;
-        const tRoof = new THREE.Mesh(new THREE.ConeGeometry(ts.r * 1.38, ts.roofH, 10), royalRoof);
-        tRoof.position.y = 0.32 + ts.h + 0.08 + ts.roofH * 0.5;
+        const tRoof = new THREE.Mesh(heritageRoofGeometry(ts.r*2.55,ts.r*2.55,ts.roofH,ts.r*.44,ts.r*.20), royalRoof);
+        tRoof.position.y = 0.32 + ts.h + 0.08;
         const peakY = 0.32 + ts.h + 0.08 + ts.roofH;
         const orb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), goldTrim);
         orb.position.y = peakY + 0.04;
@@ -1210,31 +1247,51 @@ export class ModelLibrary {
       g.userData.armL = armL;
       g.userData.armR = armR;
     } else {
-      // Flying Fire Dragon with animated flapping wings
-      const sc = this.stdMat('dragScale', { color: 0xb8241d, roughness: 0.42, metalness: 0.18 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.46, 1.1), sc);
-      body.position.y = 1.45;
-      const chest = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.18, 0.9), this.stdMat('dragBelly', { color: 0xe69f3c, roughness: 0.6 }));
-      chest.position.y = 1.2;
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.32, 0.56), sc);
-      head.position.set(0, 1.72, 0.76);
-      const e1 = new THREE.Mesh(
-        new THREE.SphereGeometry(0.06, 6, 6),
-        this.stdMat('dragEye', { color: 0xffe600, emissive: 0xff9900, emissiveIntensity: 1.8 }),
-      );
-      e1.position.set(-0.14, 1.78, 0.92);
-      const e2 = e1.clone();
-      e2.position.x = 0.14;
-      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.95, 5), sc);
-      tail.rotation.x = -Math.PI / 2 - 0.18;
-      tail.position.set(0, 1.38, -0.95);
-      const wL = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.06, 0.62), sc);
-      wL.position.set(-0.78, 1.62, 0.08);
-      const wR = wL.clone();
-      wR.position.x = 0.78;
-      bodyGroup.add(body, chest, head, e1, e2, tail, wL, wR);
-      g.userData.wingL = wL;
-      g.userData.wingR = wR;
+      // Anatomical fire dragon. Ellipsoid body, sweeping tail, plated spine and articulated membrane wings.
+      const scales=this.stdMat('dragScale', {color:0x733326,roughness:.74,metalness:.06});
+      const belly=this.stdMat('dragBelly',{color:0xb88d54,roughness:.83});
+      const horn=this.stdMat('dragHorn',{color:0xc9b28b,roughness:.8});
+      const membrane=this.stdMat('dragMembrane',{color:0xffffff,vertexColors:true,side:THREE.DoubleSide,roughness:.93});
+      const eye=this.stdMat('dragEye',{color:0xffba38,emissive:0xe58a19,emissiveIntensity:.7,roughness:.3});
+      const ellipsoid=(mat:THREE.Material,x:number,y:number,z:number,sx:number,sy:number,sz:number)=>{
+        const mesh=new THREE.Mesh(new THREE.SphereGeometry(1,12,9),mat);mesh.position.set(x,y,z);mesh.scale.set(sx,sy,sz);bodyGroup.add(mesh);return mesh;
+      };
+      const bone=(parent:THREE.Group,a:THREE.Vector3,b:THREE.Vector3,r1:number,r2:number,mat:THREE.Material)=>{
+        const d=b.clone().sub(a);const m=new THREE.Mesh(new THREE.CylinderGeometry(r2,r1,d.length(),7),mat);m.position.copy(a).addScaledVector(d,.5);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());parent.add(m);
+      };
+      ellipsoid(scales,0,1.45,0,.37,.30,.67);ellipsoid(belly,0,1.29,.05,.29,.17,.55);
+      bone(bodyGroup,new THREE.Vector3(0,1.5,.41),new THREE.Vector3(0,1.90,.72),.23,.15,scales);
+      ellipsoid(scales,0,1.91,.83,.24,.205,.31);ellipsoid(scales,0,1.84,1.04,.17,.125,.25);ellipsoid(belly,0,1.75,.96,.155,.08,.23);
+      for(const side of [-1,1]){
+        ellipsoid(eye,side*.195,1.95,.98,.046,.052,.044);
+        bone(bodyGroup,new THREE.Vector3(side*.17,2.0,.70),new THREE.Vector3(side*.26,2.24,.47),.07,.005,horn);
+        bone(bodyGroup,new THREE.Vector3(side*.24,1.38,.32),new THREE.Vector3(side*.39,1.10,.17),.105,.06,scales);
+        bone(bodyGroup,new THREE.Vector3(side*.39,1.10,.17),new THREE.Vector3(side*.30,.99,.35),.06,.03,scales);
+        bone(bodyGroup,new THREE.Vector3(side*.26,1.35,-.42),new THREE.Vector3(side*.43,1.06,-.51),.12,.06,scales);
+        bone(bodyGroup,new THREE.Vector3(side*.43,1.06,-.51),new THREE.Vector3(side*.32,.96,-.26),.06,.025,scales);
+        for(let digit=-1;digit<=1;digit++) bone(bodyGroup,new THREE.Vector3(side*.31+digit*.035,.99,-.24),new THREE.Vector3(side*.31+digit*.047,.93,-.15),.024,.003,horn);
+        const wing=new THREE.Group();wing.position.set(side*.27,1.63,.16);
+        const outline=[new THREE.Vector3(0,0,0),new THREE.Vector3(side*.55,.12,.38),new THREE.Vector3(side*1.47,.05,.34),new THREE.Vector3(side*1.25,-.04,-.17),new THREE.Vector3(side*.90,-.02,-.56),new THREE.Vector3(side*.73,-.04,-.36),new THREE.Vector3(side*.41,-.035,-.66),new THREE.Vector3(side*.18,0,-.48)];
+        const c=new THREE.Vector3(side*.43,.055,-.03),verts:number[]=[],cols:number[]=[];
+        const shades=[new THREE.Color(0x783d32),new THREE.Color(0xa56746),new THREE.Color(0x60332b)];
+        for(let k=0;k<outline.length;k++){
+          for(const [p,shade] of [[c,shades[1]],[outline[k],shades[0]],[outline[(k+1)%outline.length],shades[2]]] as Array<[THREE.Vector3,THREE.Color]>) {verts.push(p.x,p.y,p.z);cols.push(shade.r,shade.g,shade.b);}
+        }
+        const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));geo.computeVertexNormals();wing.add(new THREE.Mesh(geo,membrane));
+        bone(wing,outline[0],outline[1],.09,.055,scales);bone(wing,outline[1],outline[2],.055,.012,scales);
+        for(const tip of [outline[3],outline[4],outline[6],outline[7]]) bone(wing,outline[1],tip,.030,.008,scales);
+        bone(wing,outline[1],new THREE.Vector3(side*.55,.17,.53),.042,.005,horn);
+        bodyGroup.add(wing); g.userData[side<0?'wingL':'wingR']=wing;
+      }
+      const tail=new THREE.Group();tail.position.set(0,1.46,-.48);let prev=new THREE.Vector3(0,0,0);
+      for(let i=1;i<=6;i++){
+        const next=new THREE.Vector3(Math.sin(i*.5)*.10,-i*.026,-i*.20);
+        bone(tail,prev,next,.18*(7-i)/6,.18*(6-i)/6+.01,scales);prev=next;
+      }
+      bodyGroup.add(tail);g.userData.tail=tail;
+      for(let i=0;i<8;i++){
+        const spine=new THREE.Mesh(new THREE.ConeGeometry(.075,.17,5),horn);spine.position.set(0,1.73+Math.max(0,i-4)*.05,-.52+i*.16);spine.rotation.x=-.3;bodyGroup.add(spine);
+      }
     }
 
     g.scale.setScalar(info.scale);

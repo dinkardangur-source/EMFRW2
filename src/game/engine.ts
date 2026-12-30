@@ -8,6 +8,7 @@ import { ThakuriAnimState, ThakuriRigRefs, updateThakuriRigPose } from './thakur
 import { createSafeWebGLRenderer, disposeSafeWebGLRenderer } from './webglSupport';
 import { KingdomScene } from './kingdom';
 import { RealmEffects } from './realmEffects';
+import { GroundingShadows, type GroundAnchor } from './groundingShadows';
 import { buildTileSprites, generateWorld2048, hash2 } from './terrain';
 import {
   ACTIVE_CHUNK_RADIUS,
@@ -291,6 +292,7 @@ interface FloatTextEntity {
   wz: number;
   age: number;
   life: number;
+  view: ViewMode;
 }
 
 interface ChunkData {
@@ -401,7 +403,7 @@ export class RealmEngine {
   private dispatchesDone = 0;
   private summonsDone = 0;
   private graphicsQuality: GraphicsQuality = 'high';
-  private showGrid = true;
+  private showGrid = false; // Clean cinematic terrain by default; saved user preference still wins.
   private showKingdomLabels = true;
   private kingdomLabelEls = new Map<KingdomLandmarkId, HTMLButtonElement>();
   private timeModeIdx = 0;
@@ -442,6 +444,8 @@ export class RealmEngine {
   private squads: SquadEntity[] = [];
   private troops: TroopEntity[] = [];
   private projectiles: ProjectileEntity[] = [];
+  private worldShadows!: GroundingShadows;
+  private shadowRefresh = 0;
   private readonly worldEffects = new RealmEffects();
   private readonly kingdomEffects = new RealmEffects();
   private floatTexts: FloatTextEntity[] = [];
@@ -552,6 +556,8 @@ export class RealmEngine {
     this.kingdomScene = new KingdomScene(this.models, maxAniso);
     this.scene.add(this.kingdomScene.group, this.kingdomEffects.group);
     this.fxGroup.add(this.worldEffects.group);
+    this.worldShadows = new GroundingShadows(512);
+    this.worldGroup.add(this.worldShadows.mesh);
     this.kingdomEffects.group.visible = false;
     this.initKingdomLabels();
     this.localTex = new THREE.CanvasTexture(this.localCanvas);
@@ -1619,18 +1625,18 @@ export class RealmEngine {
     effects.burst(x, y, z, color, count);
   }
 
-  private addFloatText(wx: number, wy: number, wz: number, text: string, color = '#fff'): void {
+  private addFloatText(wx: number, wy: number, wz: number, text: string, color = '#fff', view: ViewMode = 'world'): void {
     const el = document.createElement('div');
     el.className = 'float-txt';
     el.textContent = text;
     el.style.color = color;
     this.fxLayer.appendChild(el);
-    this.floatTexts.push({ el, wx, wy, wz, age: 0, life: 1.05 });
+    this.floatTexts.push({ el, wx, wy, wz, age: 0, life: 1.05, view });
   }
 
   private projectToScreen(wx: number, wy: number, wz: number): { x: number; y: number } | null {
     _projVec.set(wx, wy, wz).project(this.camera);
-    if (_projVec.z > 1) return null;
+    if (_projVec.z > 1 || _projVec.z < -1) return null;
     return {
       x: (_projVec.x * 0.5 + 0.5) * window.innerWidth,
       y: (-_projVec.y * 0.5 + 0.5) * window.innerHeight,
@@ -2897,7 +2903,7 @@ export class RealmEngine {
         const label = qty > 1 ? `+${qty} ${info.name}` : `+1 ${info.name}`;
         if (this.viewMode === 'kingdom') {
           const cp = this.getLandmarkWorldPos('castle');
-          this.addFloatText(cp.x, 3.2, cp.z, label, '#93c5fd');
+          this.addFloatText(cp.x, 3.2, cp.z, label, '#93c5fd', 'kingdom');
         } else {
           const home = this.getPrimaryCitadelPos();
           this.addFloatText(home.x, 2.4, home.z, label, '#93c5fd');
@@ -2925,7 +2931,7 @@ export class RealmEngine {
         if (citadel) {
           this.applyWorldBuildingLevelUp(citadel);
           const cp = this.getLandmarkWorldPos('castle');
-          this.addFloatText(cp.x, 3.8, cp.z, `Castle Lv.${citadel.level}!`, '#ffe199');
+          this.addFloatText(cp.x, 3.8, cp.z, `Castle Lv.${citadel.level}!`, '#ffe199', 'kingdom');
         }
       } else if (job.kind === 'kingdom_plot') {
         const slotDef = KINGDOM_PLOT_SLOTS.find((s) => s.slotId === job.targetId);
@@ -2940,7 +2946,7 @@ export class RealmEngine {
           this.kingdomScene?.syncState(this.getTotalCitadelLevels(), this.kingdomPlots);
           sfx.build();
           const sp = kingdomLocalToWorld(slotDef.x, slotDef.z);
-          this.addFloatText(sp.x, 2.4, sp.z, `Lv.${plot.level} Ready`, '#5eead4');
+          this.addFloatText(sp.x, 2.4, sp.z, `Lv.${plot.level} Ready`, '#5eead4', 'kingdom');
           this.cb.onToast(`Plot #${plot.slotId} upgraded to Lv.${plot.level}!`);
         }
       }
@@ -3014,7 +3020,7 @@ export class RealmEngine {
     if (this.viewMode === 'kingdom') {
       const cp = this.getLandmarkWorldPos('castle');
       this.spawnBurst(cp.x, 2.2, cp.z, 0x5ce1e6, 14, 'kingdom');
-      this.addFloatText(cp.x, 3.2, cp.z, `Instant ${info.name}!`, '#5ce1e6');
+      this.addFloatText(cp.x, 3.2, cp.z, `Instant ${info.name}!`, '#5ce1e6', 'kingdom');
     } else {
       const home = this.getPrimaryCitadelPos();
       this.spawnBurst(home.x, 1.8, home.z, 0x5ce1e6, 14);
@@ -3091,7 +3097,7 @@ export class RealmEngine {
     if (this.viewMode === 'kingdom') {
       const cp = this.getLandmarkWorldPos('castle');
       this.spawnBurst(cp.x, 2.5, cp.z, 0xf7d06b, 18, 'kingdom');
-      this.addFloatText(cp.x, 3.6, cp.z, 'Quest Claimed!', '#ffe49c');
+      this.addFloatText(cp.x, 3.6, cp.z, 'Quest Claimed!', '#ffe49c', 'kingdom');
     } else {
       const home = this.getPrimaryCitadelPos();
       this.spawnBurst(home.x, 2.0, home.z, 0xf7d06b, 18);
@@ -3142,6 +3148,7 @@ export class RealmEngine {
       }
     }
     this.models.setSurfaceDetail(!this.isSoftwareGl && q !== 'low');
+    this.worldShadows?.setOpacity(this.isSoftwareGl || q === 'low' ? .78 : .43);
     this.worldEffects.setQuality(this.isSoftwareGl ? 'low' : q);
     this.kingdomEffects.setQuality(this.isSoftwareGl ? 'low' : q);
     this.setupWeatherParticles();
@@ -3215,7 +3222,7 @@ export class RealmEngine {
     sfx.build();
     if (this.viewMode === 'kingdom') {
       const cp = this.getLandmarkWorldPos('castle');
-      this.addFloatText(cp.x, 3.0, cp.z, `Training ${info.name} (${durationSec}s)`, '#93c5fd');
+      this.addFloatText(cp.x, 3.0, cp.z, `Training ${info.name} (${durationSec}s)`, '#93c5fd', 'kingdom');
     } else {
       const home = this.getPrimaryCitadelPos();
       this.addFloatText(home.x, 2.2, home.z, `Training ${info.name} (${durationSec}s)`, '#93c5fd');
@@ -3250,7 +3257,7 @@ export class RealmEngine {
     const job = this.enqueueUpgradeJob('kingdom_castle', citadel.id, 'Royal Castle', citadel.level);
     sfx.build();
     const cp = this.getLandmarkWorldPos('castle');
-    this.addFloatText(cp.x, 3.5, cp.z, `Upgrading (${job.durationSec}s)`, '#fde68a');
+    this.addFloatText(cp.x, 3.5, cp.z, `Upgrading (${job.durationSec}s)`, '#fde68a', 'kingdom');
     this.cb.onToast(`Royal Castle upgrading to Lv.${job.toLevel} (${job.durationSec}s).`);
     this.scheduleSave();
     this.emitSnapshot();
@@ -3285,7 +3292,7 @@ export class RealmEngine {
     sfx.build();
     const sp = kingdomLocalToWorld(slotDef.x, slotDef.z);
     this.spawnBurst(sp.x, 1.0, sp.z, 0xf7d06b, 12, 'kingdom');
-    this.addFloatText(sp.x, 2.0, sp.z, def.shortName, '#ffe199');
+    this.addFloatText(sp.x, 2.0, sp.z, def.shortName, '#ffe199', 'kingdom');
     this.scheduleSave();
     this.emitSnapshot();
   }
@@ -3315,7 +3322,7 @@ export class RealmEngine {
     );
     sfx.build();
     const sp = kingdomLocalToWorld(slotDef.x, slotDef.z);
-    this.addFloatText(sp.x, 2.2, sp.z, `Upgrading (${job.durationSec}s)`, '#5eead4');
+    this.addFloatText(sp.x, 2.2, sp.z, `Upgrading (${job.durationSec}s)`, '#5eead4', 'kingdom');
     this.cb.onToast(`Plot #${slotId} upgrading to Lv.${job.toLevel} (${job.durationSec}s).`);
     this.scheduleSave();
     this.emitSnapshot();
@@ -3337,7 +3344,7 @@ export class RealmEngine {
     this.kingdomScene?.syncState(this.getTotalCitadelLevels(), this.kingdomPlots);
     sfx.hit();
     const sp = kingdomLocalToWorld(slotDef.x, slotDef.z);
-    this.addFloatText(sp.x, 1.5, sp.z, 'Cleared (+50%)', '#f5b041');
+    this.addFloatText(sp.x, 1.5, sp.z, 'Cleared (+50%)', '#f5b041', 'kingdom');
     this.scheduleSave();
     this.emitSnapshot();
   }
@@ -3360,7 +3367,7 @@ export class RealmEngine {
     this.recalcRates();
     sfx.summon();
     const lp = this.getLandmarkWorldPos('research_lab');
-    this.addFloatText(lp.x, 2.8, lp.z, `${def.name} Lv.${cur + 1}`, '#5ce1e6');
+    this.addFloatText(lp.x, 2.8, lp.z, `${def.name} Lv.${cur + 1}`, '#5ce1e6', 'kingdom');
     this.cb.onToast(`Researched ${def.name} Lv.${cur + 1} (${def.effectLabel}).`);
     this.scheduleSave();
     this.emitSnapshot();
@@ -3400,7 +3407,7 @@ export class RealmEngine {
     sfx.summon();
     const sp = this.getLandmarkWorldPos('summon_house');
     this.spawnBurst(sp.x, 1.8, sp.z, 0xf7d06b, 18, 'kingdom');
-    this.addFloatText(sp.x, 2.8, sp.z, `+${gold} G Treasure`, '#ffe49c');
+    this.addFloatText(sp.x, 2.8, sp.z, `+${gold} G Treasure`, '#ffe49c', 'kingdom');
     this.cb.onToast(`Summoned: ${this.lastSummonText}`);
     this.scheduleSave();
     this.emitSnapshot();
@@ -3428,7 +3435,7 @@ export class RealmEngine {
     sfx.heal();
     const hp = this.getLandmarkWorldPos('hospital');
     this.spawnBurst(hp.x, 1.8, hp.z, 0x34d399, 16, 'kingdom');
-    this.addFloatText(hp.x, 2.6, hp.z, `+${total} Healed`, '#6ee7b7');
+    this.addFloatText(hp.x, 2.6, hp.z, `+${total} Healed`, '#6ee7b7', 'kingdom');
     this.cb.onToast(`Healed ${total} wounded soldiers back into the Citadel garrison.`);
     this.scheduleSave();
     this.emitSnapshot();
@@ -3453,7 +3460,7 @@ export class RealmEngine {
     sfx.coin();
     const ap = this.getLandmarkWorldPos('alliance_hall');
     this.spawnBurst(ap.x, 1.8, ap.z, 0x38bdf8, 14, 'kingdom');
-    this.addFloatText(ap.x, 2.7, ap.z, `+${gold} G Tribute`, '#7dd3fc');
+    this.addFloatText(ap.x, 2.7, ap.z, `+${gold} G Tribute`, '#7dd3fc', 'kingdom');
     this.cb.onToast(`Alliance Tribute claimed: +${gold} Gold, +${food} Food, +${crystal} Crystal.`);
     this.scheduleSave();
     this.emitSnapshot();
@@ -3471,7 +3478,7 @@ export class RealmEngine {
     sfx.bell();
     const ap = this.getLandmarkWorldPos('alliance_hall');
     this.spawnBurst(ap.x, 2.0, ap.z, 0x60a5fa, 18, 'kingdom');
-    this.addFloatText(ap.x, 2.9, ap.z, 'Rally +25% Yield', '#93c5fd');
+    this.addFloatText(ap.x, 2.9, ap.z, 'Rally +25% Yield', '#93c5fd', 'kingdom');
     this.cb.onToast('Alliance Rally Horn active: +25% resource output for 90s.');
     this.scheduleSave();
     this.emitSnapshot();
@@ -3490,7 +3497,7 @@ export class RealmEngine {
     sfx.coin();
     const vp = this.getLandmarkWorldPos('storage_house');
     this.spawnBurst(vp.x, 1.8, vp.z, 0xf7d06b, 14, 'kingdom');
-    this.addFloatText(vp.x, 2.7, vp.z, `+${amt} G Vault`, '#fde68a');
+    this.addFloatText(vp.x, 2.7, vp.z, `+${amt} G Vault`, '#fde68a', 'kingdom');
     this.cb.onToast(`Collected ${amt} Gold, ${Math.floor(amt * 0.6)} Wood & ${Math.floor(amt * 0.45)} Stone.`);
     this.scheduleSave();
     this.emitSnapshot();
@@ -3510,7 +3517,7 @@ export class RealmEngine {
     sfx.coin();
     const cp = this.getLandmarkWorldPos('caravan_shop');
     this.spawnBurst(cp.x, 1.6, cp.z, 0xfbbf24, 10, 'kingdom');
-    this.addFloatText(cp.x, 2.5, cp.z, `+${offer.getAmt} ${offer.getKey}`, '#ffe49c');
+    this.addFloatText(cp.x, 2.5, cp.z, `+${offer.getAmt} ${offer.getKey}`, '#ffe49c', 'kingdom');
     this.scheduleSave();
     this.emitSnapshot();
   }
@@ -3530,7 +3537,7 @@ export class RealmEngine {
     this.bellBuffUntil = now + 40_000;
     const bp = this.getLandmarkWorldPos('bell_tower');
     this.spawnBurst(bp.x, 4.6, bp.z, 0xf7d06b, 18, 'kingdom');
-    this.addFloatText(bp.x, 5.4, bp.z, 'Bell Buff +20% SPD', '#fde68a');
+    this.addFloatText(bp.x, 5.4, bp.z, 'Bell Buff +20% SPD', '#fde68a', 'kingdom');
     this.cb.onToast('Big Bell sounded! +20% troop speed & faster towers for 40s.');
     this.scheduleSave();
     this.emitSnapshot();
@@ -3542,7 +3549,7 @@ export class RealmEngine {
     const fp = this.getLandmarkWorldPos('fountain');
     this.spawnBurst(fp.x, 1.8, fp.z, 0x38bdf8, 18, 'kingdom');
     this.res.food += 10;
-    this.addFloatText(fp.x, 2.6, fp.z, 'Fresh Spring (+10 F)', '#7dd3fc');
+    this.addFloatText(fp.x, 2.6, fp.z, 'Fresh Spring (+10 F)', '#7dd3fc', 'kingdom');
     this.scheduleSave();
     this.emitSnapshot();
   }
@@ -4245,7 +4252,7 @@ export class RealmEngine {
     if (this.viewMode === 'kingdom') {
       const castle = this.getLandmarkWorldPos('castle');
       this.spawnBurst(castle.x, 2.2, castle.z, 0xf7d272, 18, 'kingdom');
-      this.addFloatText(castle.x, 3.6, castle.z, `${reason}: ${formatBundle(bundle)}`, '#f7d272');
+      this.addFloatText(castle.x, 3.6, castle.z, `${reason}: ${formatBundle(bundle)}`, '#f7d272', 'kingdom');
     } else {
       this.spawnBurst(fx, 1.8, fz, 0xf7d272, 18);
       this.addFloatText(fx, 3.6, fz, `${reason}: ${formatBundle(bundle)}`, '#f7d272');
@@ -5461,6 +5468,19 @@ export class RealmEngine {
         this.redrawLocalGround(this.camTarget.x, this.camTarget.z);
       }
       this.updateActiveChunks();
+      this.shadowRefresh -= dt;
+      if (this.shadowRefresh <= 0) {
+        this.shadowRefresh = .20;
+        const anchors:GroundAnchor[]=[];
+        const visible = (x:number,z:number) => Math.abs(x-this.camTarget.x)<44 && Math.abs(z-this.camTarget.z)<44;
+        for(const b of this.buildings) if(visible(b.x,b.z)) anchors.push({x:b.x,z:b.z,rx:Math.max(.62,b.size*.63),rz:Math.max(.62,b.size*.63)});
+        for(const m of this.monsters) if(visible(m.x,m.z)) {const r=MONSTER_TYPES[m.type].scale*(m.flying?.82:.5);anchors.push({x:m.x,z:m.z,rx:r,rz:r*.8});}
+        for(const tr of this.troops) if(visible(tr.x,tr.z)) anchors.push({x:tr.x,z:tr.z,rx:tr.type==='thakuri'?.58:.34,rz:tr.type==='thakuri'?.82:.34});
+        for(const ch of this.loadedChunks.values()) for(const r of ch.resources) if(anchors.length<512 && visible(r.tx+.5,r.ty+.5)) {
+          const wide=r.kind==='oak'||r.kind==='pine'||r.kind==='snowpine'; anchors.push({x:r.tx+.5,z:r.ty+.5,rx:wide?.71:.50,rz:wide?.62:.45});
+        }
+        this.worldShadows.setAnchors(anchors);
+      }
     }
     this.updateKingdomLabels();
 
@@ -6385,6 +6405,8 @@ export class RealmEngine {
         wingL.rotation.z = flap;
         wingR.rotation.z = -flap;
       }
+      const dragonTail=m.mesh.userData.tail as THREE.Group | undefined;
+      if(dragonTail) dragonTail.rotation.y=Math.sin(this.time*3.1+m.phase)*.20;
       m.mesh.scale.setScalar(MONSTER_TYPES[m.type].scale * (m.hitFlash > 0 ? 1.14 : 1));
 
       const dCam = Math.hypot(m.x - this.camTarget.x, m.z - this.camTarget.z);
@@ -6438,7 +6460,8 @@ export class RealmEngine {
         this.floatTexts.splice(i, 1);
         continue;
       }
-      const scr = this.projectToScreen(f.wx, f.wy + f.age * 1.45, f.wz);
+      const scr = f.view === this.viewMode ? this.projectToScreen(f.wx, f.wy + f.age * 1.45, f.wz) : null;
+      f.el.style.display = scr ? 'block' : 'none';
       if (scr) {
         f.el.style.left = `${scr.x}px`;
         f.el.style.top = `${scr.y}px`;
@@ -6482,6 +6505,7 @@ export class RealmEngine {
     this.kingdomScene?.dispose();
     this.localTex?.dispose();
     this.farTex?.dispose();
+    this.worldShadows?.dispose();
     this.worldEffects.dispose();
     this.kingdomEffects.dispose();
     this.models.dispose();
