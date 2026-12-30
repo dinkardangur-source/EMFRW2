@@ -26,7 +26,7 @@ import { APP_VERSION } from './appUpdates';
 import { DashboardState } from './dashboardSystems';
 import { SavePayload } from './types';
 
-export type AccountState = 'active' | 'signed_off' | 'reset';
+export type AccountState = 'active' | 'signed_off' | 'reset' | 'banned';
 export type BackupReason = 'auto_sync' | 'sign_off' | 'manual_backup' | 'pre_reset';
 
 export interface UserBackupRecord {

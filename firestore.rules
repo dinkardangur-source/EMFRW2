@@ -32,38 +32,19 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == userId;
     }
 
+    function isBootstrapOwnerEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'dinkardangur@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && (isBootstrapOwnerEmail()
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
     // ─── Validation Blueprints ───
-    function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['uid', 'displayName', 'castleLevel', 'rulerLevel', 'totalPower', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly([
-          'uid', 'displayName', 'photoUrl', 'allianceJoined', 'allianceName',
-          'allianceTag', 'accountState', 'kingdomName', 'rulerLevel',
-          'castleLevel', 'totalPower', 'createdAt', 'updatedAt'
-        ])
-        && data.uid is string && data.uid == userId && isValidId(data.uid)
-        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64
-        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
-        && (!('allianceJoined' in data) || data.allianceJoined is bool)
-        && (!('allianceName' in data) || (data.allianceName is string && data.allianceName.size() <= 64))
-        && (!('allianceTag' in data) || (data.allianceTag is string && data.allianceTag.size() <= 16))
-        && (!('accountState' in data) || (data.accountState is string && data.accountState in ['active', 'signed_off', 'reset']))
-        && (!('kingdomName' in data) || (data.kingdomName is string && data.kingdomName.size() <= 64))
-        && data.rulerLevel is int && data.rulerLevel >= 1 && data.rulerLevel <= 999
-        && data.castleLevel is int && data.castleLevel >= 1 && data.castleLevel <= 100
-        && data.totalPower is int && data.totalPower >= 0 && data.totalPower <= 1000000000
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidPrivateInfo(data, userId) {
-      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
-        && data.uid is string && data.uid == userId && isValidId(data.uid)
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
     function isValidResourceMap(res) {
       return res is map
         && res.keys().hasAll(['food', 'wood', 'stone', 'gold', 'crystal'])
@@ -82,6 +63,37 @@ service cloud.firestore {
         && g.magar is int && g.magar >= 0 && g.magar <= 1000000
         && g.limbu is int && g.limbu >= 0 && g.limbu <= 1000000
         && g.thakuri is int && g.thakuri >= 0 && g.thakuri <= 1000000;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'castleLevel', 'rulerLevel', 'totalPower', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoUrl', 'allianceJoined', 'allianceName',
+          'allianceTag', 'accountState', 'kingdomName', 'rulerLevel',
+          'castleLevel', 'totalPower', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && (!('allianceJoined' in data) || data.allianceJoined is bool)
+        && (!('allianceName' in data) || (data.allianceName is string && data.allianceName.size() <= 64))
+        && (!('allianceTag' in data) || (data.allianceTag is string && data.allianceTag.size() <= 16))
+        && (!('accountState' in data) || (data.accountState is string && data.accountState in ['active', 'signed_off', 'reset', 'banned']))
+        && (!('kingdomName' in data) || (data.kingdomName is string && data.kingdomName.size() <= 64))
+        && data.rulerLevel is int && data.rulerLevel >= 1 && data.rulerLevel <= 999
+        && data.castleLevel is int && data.castleLevel >= 1 && data.castleLevel <= 100
+        && data.totalPower is int && data.totalPower >= 0 && data.totalPower <= 1000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidKingdomSave(data, userId) {
@@ -142,7 +154,7 @@ service cloud.firestore {
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.backupId is string && data.backupId == backupId && isValidId(data.backupId)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64
-        && data.accountState is string && data.accountState in ['active', 'signed_off', 'reset']
+        && data.accountState is string && data.accountState in ['active', 'signed_off', 'reset', 'banned']
         && data.allianceJoined is bool
         && data.allianceName is string && data.allianceName.size() <= 64
         && data.allianceTag is string && data.allianceTag.size() <= 16
@@ -160,17 +172,209 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAdminRole(data, uid) {
+      return data.keys().hasAll(['uid', 'role', 'label', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'label', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.role is string && data.role in ['superadmin', 'moderator']
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBan(data, uid) {
+      return data.keys().hasAll(['uid', 'active', 'reason', 'permanent', 'expiresAtMs', 'bannedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'active', 'reason', 'permanent', 'expiresAtMs', 'bannedByUid', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.active is bool
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 300
+        && data.permanent is bool
+        && data.expiresAtMs is int && data.expiresAtMs >= 0
+        && data.bannedByUid is string && isValidId(data.bannedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlliance(data, allianceId) {
+      return data.keys().hasAll(['id', 'name', 'tag', 'description', 'leaderUid', 'memberCap', 'memberCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'tag', 'description', 'leaderUid', 'memberCap', 'memberCount', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == allianceId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 64
+        && data.tag is string && data.tag.size() >= 1 && data.tag.size() <= 8
+        && data.description is string && data.description.size() <= 300
+        && data.leaderUid is string && data.leaderUid.size() <= 128
+        && data.memberCap is int && data.memberCap >= 1 && data.memberCap <= 500
+        && data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAllianceMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'joinedAt'])
+        && data.uid is string && data.uid == memberUid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64
+        && data.role is string && data.role in ['leader', 'officer', 'member']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidGameEvent(data, eventId) {
+      return data.keys().hasAll(['id', 'kind', 'title', 'description', 'active', 'startsAtMs', 'endsAtMs', 'rewards', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'kind', 'title', 'description', 'active', 'startsAtMs', 'endsAtMs', 'rewards', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == eventId && isValidId(data.id)
+        && data.kind is string && data.kind in ['event', 'task']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
+        && data.description is string && data.description.size() <= 400
+        && data.active is bool
+        && data.startsAtMs is int && data.startsAtMs >= 0
+        && data.endsAtMs is int && data.endsAtMs >= data.startsAtMs
+        && isValidResourceMap(data.rewards)
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMail(data, mailId) {
+      return data.keys().hasAll(['id', 'targetUid', 'title', 'body', 'rewards', 'hasRewards', 'sentByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'targetUid', 'title', 'body', 'rewards', 'hasRewards', 'sentByUid', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == mailId && isValidId(data.id)
+        && data.targetUid is string && data.targetUid.size() <= 128
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
+        && data.body is string && data.body.size() <= 600
+        && isValidResourceMap(data.rewards)
+        && data.hasRewards is bool
+        && data.sentByUid is string && isValidId(data.sentByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClaimedReward(data, userId, rewardId) {
+      return data.keys().hasAll(['uid', 'rewardId', 'kind', 'claimedAt'])
+        && data.keys().hasOnly(['uid', 'rewardId', 'kind', 'claimedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.rewardId is string && data.rewardId == rewardId && isValidId(data.rewardId)
+        && data.kind is string && data.kind in ['event', 'mail']
+        && data.claimedAt is timestamp;
+    }
+
+    // ─── /admins/{uid} (Admin Role Registry) ───
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && (isBootstrapOwnerEmail() || isAdmin())
+        && isValidAdminRole(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isAdmin()
+        && isValidAdminRole(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // ─── /bans/{uid} (Player Suspension Ledger) ───
+    match /bans/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && isAdmin()
+        && isValidBan(incoming(), uid)
+        && incoming().bannedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isAdmin()
+        && isValidBan(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ─── /alliances/{allianceId} (Managed Alliances) ───
+    match /alliances/{allianceId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidId(allianceId)
+        && isAdmin()
+        && isValidAlliance(incoming(), allianceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(allianceId)
+        && isAdmin()
+        && isValidAlliance(incoming(), allianceId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(allianceId) && isAdmin();
+
+      match /members/{memberUid} {
+        allow get, list: if isSignedIn();
+        allow create: if isValidId(allianceId)
+          && isValidId(memberUid)
+          && isAdmin()
+          && isValidAllianceMember(incoming(), memberUid)
+          && incoming().joinedAt == request.time;
+        allow update: if isValidId(allianceId)
+          && isValidId(memberUid)
+          && isAdmin()
+          && isValidAllianceMember(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt;
+        allow delete: if isValidId(allianceId) && isValidId(memberUid) && isAdmin();
+      }
+    }
+
+    // ─── /game_events/{eventId} (Live Events & Scheduled Tasks) ───
+    match /game_events/{eventId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidId(eventId)
+        && isAdmin()
+        && isValidGameEvent(incoming(), eventId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(eventId)
+        && isAdmin()
+        && isValidGameEvent(incoming(), eventId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(eventId) && isAdmin();
+    }
+
+    // ─── /admin_mail/{mailId} (Global & Targeted Gift Mail) ───
+    match /admin_mail/{mailId} {
+      allow get: if isValidId(mailId) && isSignedIn() && (isAdmin() || existing().targetUid == 'all' || existing().targetUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().targetUid == 'all' || existing().targetUid == request.auth.uid);
+      allow create: if isValidId(mailId)
+        && isAdmin()
+        && isValidAdminMail(incoming(), mailId)
+        && incoming().sentByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(mailId)
+        && isAdmin()
+        && isValidAdminMail(incoming(), mailId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(mailId) && isAdmin();
+    }
+
     // ─── /users/{userId} (Public Ruler Summary — No PII) ───
     match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
-        && isOwner(userId)
+        && (isOwner(userId) || isAdmin())
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
@@ -205,9 +409,9 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // ─── /users/{userId}/saves/{saveId} (Owner-Only Kingdom Cloud Save) ───
+      // ─── /users/{userId}/saves/{saveId} (Owner & Admin Kingdom Cloud Save) ───
       match /saves/{saveId} {
-        allow get: if isValidId(userId) && isValidId(saveId) && saveId == 'main' && isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(saveId) && saveId == 'main' && (isOwner(userId) || isAdmin());
         allow list: if false;
         allow create: if isValidId(userId)
           && isValidId(saveId)
@@ -219,7 +423,7 @@ service cloud.firestore {
         allow update: if isValidId(userId)
           && isValidId(saveId)
           && saveId == 'main'
-          && isOwner(userId)
+          && (isOwner(userId) || isAdmin())
           && isValidKingdomSave(incoming(), userId)
           && incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt
@@ -236,8 +440,8 @@ service cloud.firestore {
 
       // ─── /users/{userId}/backups/{backupId} (Permanent Non-Deletable Backups) ───
       match /backups/{backupId} {
-        allow get: if isValidId(userId) && isValidId(backupId) && isOwner(userId);
-        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(backupId) && (isOwner(userId) || isAdmin());
+        allow list: if (isOwner(userId) && existing().uid == request.auth.uid) || isAdmin();
         allow create: if isValidId(userId)
           && isValidId(backupId)
           && isOwner(userId)
@@ -260,6 +464,18 @@ service cloud.firestore {
             'appVersion', 'reason', 'updatedAt'
           ]);
         allow delete: if false;
+      }
+
+      // ─── /users/{userId}/claimed_rewards/{rewardId} (Immutable Single-Claim Receipts) ───
+      match /claimed_rewards/{rewardId} {
+        allow get: if isValidId(userId) && isValidId(rewardId) && (isOwner(userId) || isAdmin());
+        allow list: if (isOwner(userId) && existing().uid == request.auth.uid) || isAdmin();
+        allow create: if isValidId(userId)
+          && isValidId(rewardId)
+          && isOwner(userId)
+          && isValidClaimedReward(incoming(), userId, rewardId)
+          && incoming().claimedAt == request.time;
+        allow update, delete: if false;
       }
     }
   }

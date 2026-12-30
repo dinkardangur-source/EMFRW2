@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { compareVersions, formatBytesMb, normalizeRepoSlug } from './appUpdates';
+import {
+  compareVersions,
+  formatBytesMb,
+  isSafeGithubUrl,
+  normalizeRepoSlug,
+  pickPreferredApkAsset,
+} from './appUpdates';
 
 assert.equal(compareVersions('v1.0.12', '1.0.2'), 1, '1.0.12 should be newer than 1.0.2');
 assert.equal(compareVersions('1.0.0', 'v1.0.0'), 0, 'Equal versions with/without v prefix');
@@ -14,5 +20,13 @@ assert.equal(normalizeRepoSlug(''), null);
 
 assert.equal(formatBytesMb(12 * 1024 * 1024), '12.0 MB');
 assert.equal(formatBytesMb(0), '');
+
+const preferred = pickPreferredApkAsset([
+  { name: 'EMFRW2-debug.apk', size: 100, browser_download_url: 'https://github.com/dinkardangur-source/EMFRW2/releases/download/v1.0.2/EMFRW2-debug.apk' },
+  { name: 'EMFRW2-release.apk', size: 120, browser_download_url: 'https://github.com/dinkardangur-source/EMFRW2/releases/download/v1.0.2/EMFRW2-release.apk' },
+]);
+assert.equal(preferred?.name, 'EMFRW2-release.apk');
+assert.equal(isSafeGithubUrl('https://github.com/dinkardangur-source/EMFRW2/releases/download/v1/EMFRW2-release.apk', 'dinkardangur-source/EMFRW2'), true);
+assert.equal(isSafeGithubUrl('https://evil.example.com/app.apk'), false);
 
 console.log('appUpdates tests passed!');

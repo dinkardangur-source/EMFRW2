@@ -1,4 +1,5 @@
 import { MONSTER_WINDUP } from '../game/monsterCombat';
+import { estimateMiningFinishSec, formatCompactDuration } from '../game/pacing';
 import { useEffect, useState } from 'react';
 import { Bookmark, BookmarkCheck, Box, Crown, Gift, Megaphone, Pickaxe, Shield, Swords, X } from 'lucide-react';
 import { BookmarkKind, MapBookmark, isLocationBookmarked } from '../game/bookmarks';
@@ -280,8 +281,13 @@ export function InspectorPanel({
     <section className="fixed left-[60px] bottom-[56px] z-20 w-[264px] max-w-[calc(100vw-72px)] max-h-[calc(100dvh-160px)] overflow-y-auto hud-surface rounded-lg p-3 flex flex-col gap-2.5">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-[#ffe49c] leading-tight truncate font-display">
-            {sel.name}
+          <h3 className="text-sm font-semibold text-[#ffe49c] leading-tight truncate font-display flex items-center gap-1.5">
+            {(sel.kind === 'monster' || sel.kind === 'resource') && sel.level !== undefined && (
+              <span className="font-mono-num text-[10px] font-bold text-[#140c07] bg-[#f7d272] px-1.5 py-0.5 rounded shrink-0">
+                Lv.{sel.level}
+              </span>
+            )}
+            <span className="truncate">{sel.name}</span>
           </h3>
           <p className="text-[11px] text-slate-400 font-mono-num mt-0.5 leading-snug">
             {sel.subtitle.replace(/\((\d+),\s*(\d+)\)/g, '($1,\u00A0$2)')}
@@ -349,6 +355,38 @@ export function InspectorPanel({
             }}
           />
         </div>
+        {(sel.kind === 'resource' || sel.kind === 'monster') && (
+          <div className="grid grid-cols-3 gap-1 mt-1.5 text-[10px] font-mono-num text-center bg-[#0a101b]/90 border border-white/10 rounded px-1.5 py-1">
+            <div>
+              <div className="text-[8.5px] text-slate-400">Distance</div>
+              <div className="text-[#f7ebd1] font-bold">
+                {(sel.distanceKm ?? 0).toFixed(1)} km
+              </div>
+            </div>
+            <div className="border-x border-white/10">
+              <div className="text-[8.5px] text-slate-400">March ETA</div>
+              <div className="text-[#5eead4] font-bold">
+                {formatCompactDuration(sel.etaSec ?? 0)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[8.5px] text-slate-400">
+                {sel.kind === 'resource' ? 'Mine Limit' : 'Battle Pace'}
+              </div>
+              <div className={sel.kind === 'resource' ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
+                {sel.kind === 'resource'
+                  ? formatCompactDuration(
+                      sel.finishSec ??
+                        estimateMiningFinishSec(
+                          sel.remaining ?? sel.hp,
+                          totalGatherRate > 0 ? totalGatherRate : 75,
+                        ),
+                    )
+                  : `${formatCompactDuration(sel.finishSec ?? 18)}`}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Monster Dispatch Panel */}

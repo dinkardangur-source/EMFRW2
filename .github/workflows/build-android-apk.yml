@@ -28,16 +28,17 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Compute release version
+      - name: Compute release version & monotonic versionCode
         id: ver
         run: |
           VERSION="1.0.${{ github.run_number }}"
           TAG="v${VERSION}"
           BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "built_at=${BUILT_AT}" >> "$GITHUB_OUTPUT"
-          echo "Releasing ${TAG} for ${{ github.repository }}"
+          echo "Releasing ${TAG} (versionCode=${{ github.run_number }}) for ${{ github.repository }}"
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -85,10 +86,8 @@ jobs:
             echo "Warning: sdkmanager not found; continuing with preinstalled SDK at ${SDK_DIR}"
           fi
 
-          echo "Installed platforms:"
-          ls -la "${SDK_DIR}/platforms" || true
-
-      - name: Configure landscape fullscreen, app name & permissions
+      - name: Configure manifest, FileProvider & native in-app APK updater plugin
+        shell: bash
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
@@ -98,7 +97,22 @@ jobs:
             if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
               sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' "$MANIFEST"
             fi
+            if ! grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST"; then
+              sed -i 's|<application|<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application|' "$MANIFEST"
+            fi
+            if ! grep -q "androidx.core.content.FileProvider" "$MANIFEST"; then
+              sed -i 's|</application>|        <provider\n            android:name="androidx.core.content.FileProvider"\n            android:authorities="${applicationId}.fileprovider"\n            android:exported="false"\n            android:grantUriPermissions="true">\n            <meta-data\n                android:name="android.support.FILE_PROVIDER_PATHS"\n                android:resource="@xml/emfrw2_file_paths" />\n        </provider>\n    </application>|' "$MANIFEST"
+            fi
           fi
+
+          mkdir -p android/app/src/main/res/xml
+          cat > android/app/src/main/res/xml/emfrw2_file_paths.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <cache-path name="apk_updates" path="apk_updates/" />
+          </paths>
+          EOF
+
           STRINGS="android/app/src/main/res/values/strings.xml"
           if [ -f "$STRINGS" ]; then
             cat > "$STRINGS" <<'EOF'
@@ -112,28 +126,253 @@ jobs:
           EOF
           fi
 
-      - name: Build Debug APK with Gradle
+          PLUGIN_DIR="android/app/src/main/java/com/dinkar/emfrw2"
+          mkdir -p "$PLUGIN_DIR"
+          cat > "${PLUGIN_DIR}/ApkUpdaterPlugin.java" <<'EOF'
+          package com.dinkar.emfrw2;
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.provider.Settings;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+
+          @CapacitorPlugin(name = "ApkUpdater")
+          public class ApkUpdaterPlugin extends Plugin {
+              private static boolean isAllowedHost(String host) {
+                  if (host == null) return false;
+                  String h = host.toLowerCase();
+                  return h.equals("github.com") || h.equals("objects.githubusercontent.com");
+              }
+
+              @PluginMethod
+              public void canInstallPackages(PluginCall call) {
+                  boolean allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                          || getContext().getPackageManager().canRequestPackageInstalls();
+                  JSObject res = new JSObject();
+                  res.put("allowed", allowed);
+                  call.resolve(res);
+              }
+
+              @PluginMethod
+              public void openInstallPermissionSettings(PluginCall call) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                      intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+                      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(intent);
+                  }
+                  call.resolve();
+              }
+
+              @PluginMethod
+              public void downloadAndInstall(PluginCall call) {
+                  String rawUrl = call.getString("url", "");
+                  if (rawUrl == null || !rawUrl.startsWith("https://")) {
+                      call.reject("Only HTTPS GitHub APK URLs are allowed.");
+                      return;
+                  }
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                          && !getContext().getPackageManager().canRequestPackageInstalls()) {
+                      JSObject res = new JSObject();
+                      res.put("needsPermission", true);
+                      call.resolve(res);
+                      return;
+                  }
+                  new Thread(() -> {
+                      HttpURLConnection conn = null;
+                      InputStream in = null;
+                      FileOutputStream out = null;
+                      try {
+                          String currentUrl = rawUrl;
+                          for (int redirects = 0; redirects < 6; redirects++) {
+                              URL url = new URL(currentUrl);
+                              if (!"https".equalsIgnoreCase(url.getProtocol()) || !isAllowedHost(url.getHost())) {
+                                  call.reject("Blocked untrusted redirect host.");
+                                  return;
+                              }
+                              conn = (HttpURLConnection) url.openConnection();
+                              conn.setInstanceFollowRedirects(false);
+                              conn.setConnectTimeout(15000);
+                              conn.setReadTimeout(30000);
+                              int code = conn.getResponseCode();
+                              if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                                  String loc = conn.getHeaderField("Location");
+                                  conn.disconnect();
+                                  if (loc == null || loc.isEmpty()) {
+                                      call.reject("Invalid redirect response.");
+                                      return;
+                                  }
+                                  currentUrl = loc;
+                                  continue;
+                              }
+                              if (code != HttpURLConnection.HTTP_OK) {
+                                  call.reject("Download failed with HTTP " + code);
+                                  return;
+                              }
+                              break;
+                          }
+                          if (conn == null) {
+                              call.reject("Could not connect to GitHub.");
+                              return;
+                          }
+                          long total = conn.getContentLengthLong();
+                          File dir = new File(getContext().getCacheDir(), "apk_updates");
+                          if (!dir.exists()) dir.mkdirs();
+                          File outFile = new File(dir, "EMFRW2-update.apk");
+                          in = conn.getInputStream();
+                          out = new FileOutputStream(outFile);
+                          byte[] buf = new byte[16384];
+                          long received = 0;
+                          int lastPct = -1;
+                          int n;
+                          while ((n = in.read(buf)) != -1) {
+                              out.write(buf, 0, n);
+                              received += n;
+                              int pct = total > 0 ? (int) Math.min(100, (received * 100) / total) : -1;
+                              if (pct != lastPct) {
+                                  lastPct = pct;
+                                  JSObject prog = new JSObject();
+                                  prog.put("percent", pct);
+                                  prog.put("receivedBytes", received);
+                                  prog.put("totalBytes", total);
+                                  notifyListeners("downloadProgress", prog);
+                              }
+                          }
+                          out.flush();
+                          out.close(); out = null;
+                          in.close(); in = null;
+                          conn.disconnect(); conn = null;
+
+                          Uri apkUri = FileProvider.getUriForFile(
+                                  getContext(),
+                                  getContext().getPackageName() + ".fileprovider",
+                                  outFile
+                          );
+                          Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                          installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                          installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                          getContext().startActivity(installIntent);
+
+                          JSObject ok = new JSObject();
+                          ok.put("started", true);
+                          call.resolve(ok);
+                      } catch (Exception ex) {
+                          call.reject("In-app update failed: " + ex.getMessage());
+                      } finally {
+                          try { if (out != null) out.close(); } catch (Exception ignored) {}
+                          try { if (in != null) in.close(); } catch (Exception ignored) {}
+                          if (conn != null) conn.disconnect();
+                      }
+                  }).start();
+              }
+          }
+          EOF
+
+          cat > "${PLUGIN_DIR}/MainActivity.java" <<'EOF'
+          package com.dinkar.emfrw2;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(ApkUpdaterPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          EOF
+
+      - name: Configure permanent signing key & monotonic versionCode
+        id: sign
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.ver.outputs.version_code }}
+          VERSION_NAME: ${{ steps.ver.outputs.version }}
+        run: |
+          GRADLE_FILE="android/app/build.gradle"
+          sed -i "s/versionCode [0-9]\+/versionCode ${VERSION_CODE}/" "$GRADLE_FILE"
+          sed -i "s/versionName \"[^\"]*\"/versionName \"${VERSION_NAME}\"/" "$GRADLE_FILE"
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/release.keystore
+            cat >> "$GRADLE_FILE" <<'EOF'
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("release.keystore")
+                      storePassword System.getenv("KEYSTORE_PASS")
+                      keyAlias System.getenv("KEY_ALIAS")
+                      keyPassword System.getenv("KEY_PASS")
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }
+              }
+          }
+          EOF
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "apk_file=EMFRW2-release.apk" >> "$GITHUB_OUTPUT"
+            echo "Configured permanent release signing key for conflict-free in-place updates."
+          else
+            echo "::warning::Permanent signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not set yet. Falling back to debug APK — add those 4 secrets in GitHub Settings to eliminate package conflict errors permanently!"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "apk_file=EMFRW2-debug.apk" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build signed Release APK (or Debug fallback)
         working-directory: android
+        env:
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../EMFRW2-release.apk
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../EMFRW2-debug.apk
+          fi
 
       - name: Package APK & auto-update version.json
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk EMFRW2-debug.apk
+          APK_FILE="${{ steps.sign.outputs.apk_file }}"
           cat > version.json <<EOF
           {
             "appName": "EMFRW2 — Empire of the Rising Towers",
             "developer": "Dinkar",
             "version": "${{ steps.ver.outputs.version }}",
+            "versionCode": ${{ steps.ver.outputs.version_code }},
             "tag": "${{ steps.ver.outputs.tag }}",
             "build": ${{ github.run_number }},
+            "signed": ${{ steps.sign.outputs.signed }},
             "builtAt": "${{ steps.ver.outputs.built_at }}",
             "repo": "${{ github.repository }}",
-            "apkFile": "EMFRW2-debug.apk",
-            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/EMFRW2-debug.apk",
+            "apkFile": "${APK_FILE}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/${APK_FILE}",
             "releaseUrl": "https://github.com/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}",
-            "notes": "Automated EMFRW2 Android APK release build #${{ github.run_number }} — Developed by Dinkar."
+            "notes": "EMFRW2 Android APK build #${{ github.run_number }} (signed=${{ steps.sign.outputs.signed }}) — Developed by Dinkar."
           }
           EOF
           cat version.json
@@ -143,7 +382,7 @@ jobs:
         with:
           name: EMFRW2-Android-APK
           path: |
-            EMFRW2-debug.apk
+            ${{ steps.sign.outputs.apk_file }}
             version.json
           retention-days: 90
 
@@ -156,10 +395,9 @@ jobs:
             ## Empire of the Rising Towers (EMFRW2) — ${{ steps.ver.outputs.tag }}
             **Developed by Dinkar**
 
-            - Automated Android APK build `#${{ github.run_number }}`
-            - Download **`EMFRW2-debug.apk`** below to install or update on Android.
-            - Includes `version.json` for automatic update checks inside the **Profile** dashboard.
+            - Build `#${{ github.run_number }}` · Signed permanently: `${{ steps.sign.outputs.signed }}`
+            - Download **`${{ steps.sign.outputs.apk_file }}`** below (updates in place with zero conflict when signed permanently).
           make_latest: true
           files: |
-            EMFRW2-debug.apk
+            ${{ steps.sign.outputs.apk_file }}
             version.json

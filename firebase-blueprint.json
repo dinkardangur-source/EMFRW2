@@ -5,56 +5,19 @@
       "description": "Public ruler summary stored at /users/{userId}. Strictly excludes PII such as email.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
-        },
-        "photoUrl": {
-          "type": "string",
-          "maxLength": 512
-        },
-        "allianceJoined": {
-          "type": "boolean"
-        },
-        "allianceName": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "allianceTag": {
-          "type": "string",
-          "maxLength": 16
-        },
-        "accountState": {
-          "type": "string",
-          "enum": ["active", "signed_off", "reset"]
-        },
-        "kingdomName": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "rulerLevel": {
-          "type": "integer"
-        },
-        "castleLevel": {
-          "type": "integer"
-        },
-        "totalPower": {
-          "type": "integer"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "photoUrl": { "type": "string", "maxLength": 512 },
+        "allianceJoined": { "type": "boolean" },
+        "allianceName": { "type": "string", "maxLength": 64 },
+        "allianceTag": { "type": "string", "maxLength": 16 },
+        "accountState": { "type": "string", "enum": ["active", "signed_off", "reset", "banned"] },
+        "kingdomName": { "type": "string", "maxLength": 64 },
+        "rulerLevel": { "type": "integer" },
+        "castleLevel": { "type": "integer" },
+        "totalPower": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "castleLevel", "rulerLevel", "totalPower", "createdAt", "updatedAt"]
     },
@@ -63,23 +26,10 @@
       "description": "Isolated PII document accessible strictly by its owner at /users/{userId}/private/info.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "email": {
-          "type": "string",
-          "maxLength": 254
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "createdAt", "updatedAt"]
     },
@@ -88,171 +38,60 @@
       "description": "Full account kingdom state persisted at /users/{userId}/saves/main using native Firestore maps and lists.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "version": {
-          "type": "integer"
-        },
-        "seed": {
-          "type": "integer"
-        },
-        "savedAt": {
-          "type": "integer"
-        },
-        "castleLevel": {
-          "type": "integer"
-        },
-        "kills": {
-          "type": "integer"
-        },
-        "timeModeIdx": {
-          "type": "integer"
-        },
-        "weather": {
-          "type": "string",
-          "enum": ["clear", "rain", "snow"]
-        },
-        "showGrid": {
-          "type": "boolean"
-        },
-        "res": {
-          "type": "object"
-        },
-        "garrison": {
-          "type": "object"
-        },
-        "cam": {
-          "type": "object"
-        },
-        "buildings": {
-          "type": "array"
-        },
-        "troops": {
-          "type": "array"
-        },
-        "roads": {
-          "type": "array"
-        },
-        "removedRes": {
-          "type": "array"
-        },
-        "killedM": {
-          "type": "array"
-        },
-        "removedEnemyCastles": {
-          "type": "array"
-        },
-        "kingdom": {
-          "type": "object"
-        },
-        "trainingQueue": {
-          "type": "array"
-        },
-        "upgradeJobs": {
-          "type": "array"
-        },
-        "settings": {
-          "type": "object"
-        },
-        "quests": {
-          "type": "object"
-        },
-        "worldLandmarks": {
-          "type": "object"
-        },
-        "dashboard": {
-          "type": "object"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "integer" },
+        "seed": { "type": "integer" },
+        "savedAt": { "type": "integer" },
+        "castleLevel": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "timeModeIdx": { "type": "integer" },
+        "weather": { "type": "string", "enum": ["clear", "rain", "snow"] },
+        "showGrid": { "type": "boolean" },
+        "res": { "type": "object" },
+        "garrison": { "type": "object" },
+        "cam": { "type": "object" },
+        "buildings": { "type": "array" },
+        "troops": { "type": "array" },
+        "roads": { "type": "array" },
+        "removedRes": { "type": "array" },
+        "killedM": { "type": "array" },
+        "removedEnemyCastles": { "type": "array" },
+        "kingdom": { "type": "object" },
+        "trainingQueue": { "type": "array" },
+        "upgradeJobs": { "type": "array" },
+        "settings": { "type": "object" },
+        "quests": { "type": "object" },
+        "worldLandmarks": { "type": "object" },
+        "dashboard": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "version", "seed", "savedAt", "castleLevel", "res", "garrison", "buildings", "createdAt", "updatedAt"]
     },
     "UserBackup": {
       "title": "UserBackup",
-      "description": "Permanent non-deletable backup snapshot of a user's UID, state, resources, troops, and alliance membership (joined or not joined). Strictly excludes PII.",
+      "description": "Permanent non-deletable backup snapshot of a user's UID, state, resources, troops, and alliance membership.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "backupId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
-        },
-        "accountState": {
-          "type": "string",
-          "enum": ["active", "signed_off", "reset"]
-        },
-        "allianceJoined": {
-          "type": "boolean"
-        },
-        "allianceName": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "allianceTag": {
-          "type": "string",
-          "maxLength": 16
-        },
-        "kingdomName": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "castleLevel": {
-          "type": "integer"
-        },
-        "rulerLevel": {
-          "type": "integer"
-        },
-        "totalPower": {
-          "type": "integer"
-        },
-        "kills": {
-          "type": "integer"
-        },
-        "troopTotal": {
-          "type": "integer"
-        },
-        "res": {
-          "type": "object"
-        },
-        "garrison": {
-          "type": "object"
-        },
-        "appVersion": {
-          "type": "string",
-          "maxLength": 32
-        },
-        "reason": {
-          "type": "string",
-          "enum": ["auto_sync", "sign_off", "manual_backup", "pre_reset"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "backupId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "accountState": { "type": "string", "enum": ["active", "signed_off", "reset", "banned"] },
+        "allianceJoined": { "type": "boolean" },
+        "allianceName": { "type": "string", "maxLength": 64 },
+        "allianceTag": { "type": "string", "maxLength": 16 },
+        "kingdomName": { "type": "string", "maxLength": 64 },
+        "castleLevel": { "type": "integer" },
+        "rulerLevel": { "type": "integer" },
+        "totalPower": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "troopTotal": { "type": "integer" },
+        "res": { "type": "object" },
+        "garrison": { "type": "object" },
+        "appVersion": { "type": "string", "maxLength": 32 },
+        "reason": { "type": "string", "enum": ["auto_sync", "sign_off", "manual_backup", "pre_reset"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "uid", "backupId", "displayName", "accountState", "allianceJoined",
@@ -260,12 +99,142 @@
         "totalPower", "kills", "troopTotal", "res", "garrison", "appVersion",
         "reason", "createdAt", "updatedAt"
       ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Server-verified administrator role document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["superadmin", "moderator"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "label", "createdAt", "updatedAt"]
+    },
+    "PlayerBan": {
+      "title": "PlayerBan",
+      "description": "Active player suspension record keyed by player UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "permanent": { "type": "boolean" },
+        "expiresAtMs": { "type": "integer" },
+        "bannedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "active", "reason", "permanent", "expiresAtMs", "bannedByUid", "createdAt", "updatedAt"]
+    },
+    "Alliance": {
+      "title": "Alliance",
+      "description": "Live kingdom alliance managed from the Admin Control Panel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "tag": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "description": { "type": "string", "maxLength": 300 },
+        "leaderUid": { "type": "string", "maxLength": 128 },
+        "memberCap": { "type": "integer" },
+        "memberCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "tag", "description", "leaderUid", "memberCap", "memberCount", "createdAt", "updatedAt"]
+    },
+    "AllianceMember": {
+      "title": "AllianceMember",
+      "description": "Subcollection entry for an alliance member.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "role": { "type": "string", "enum": ["leader", "officer", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "GameEvent": {
+      "title": "GameEvent",
+      "description": "Live global event or task published by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["event", "task"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 400 },
+        "active": { "type": "boolean" },
+        "startsAtMs": { "type": "integer" },
+        "endsAtMs": { "type": "integer" },
+        "rewards": { "type": "object" },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "title", "description", "active", "startsAtMs", "endsAtMs", "rewards", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "AdminMail": {
+      "title": "AdminMail",
+      "description": "Global announcement or targeted resource gift mail sent by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "body": { "type": "string", "maxLength": 600 },
+        "rewards": { "type": "object" },
+        "hasRewards": { "type": "boolean" },
+        "sentByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetUid", "title", "body", "rewards", "hasRewards", "sentByUid", "createdAt", "updatedAt"]
+    },
+    "ClaimedReward": {
+      "title": "ClaimedReward",
+      "description": "Immutable single-claim receipt preventing duplicate event or gift mail claims.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rewardId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["event", "mail"] },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "rewardId", "kind", "claimedAt"]
     }
   },
   "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Admin role registry checked by Firestore rules."
+    },
+    "/bans/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerBan" },
+      "description": "Player suspension records readable by the affected player and managed by admins."
+    },
+    "/alliances/{allianceId}": {
+      "schema": { "$ref": "#/entities/Alliance" },
+      "description": "Managed alliances readable by signed-in players."
+    },
+    "/alliances/{allianceId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/AllianceMember" },
+      "description": "Alliance member roster subcollection."
+    },
+    "/game_events/{eventId}": {
+      "schema": { "$ref": "#/entities/GameEvent" },
+      "description": "Live global events and scheduled tasks."
+    },
+    "/admin_mail/{mailId}": {
+      "schema": { "$ref": "#/entities/AdminMail" },
+      "description": "Broadcast announcements and targeted gift mail."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Public ruler profile metadata excluding email/PII, including allianceJoined and accountState."
+      "description": "Public ruler profile metadata excluding email/PII."
     },
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
@@ -273,11 +242,15 @@
     },
     "/users/{userId}/saves/{saveId}": {
       "schema": { "$ref": "#/entities/KingdomSave" },
-      "description": "Owner-only persistent kingdom save document (saveId = 'main')."
+      "description": "Owner-only persistent kingdom save document."
     },
     "/users/{userId}/backups/{backupId}": {
       "schema": { "$ref": "#/entities/UserBackup" },
-      "description": "Permanent non-deletable owner-only backups capturing UID, state, resources, garrison, and alliance status."
+      "description": "Permanent non-deletable backups capturing UID, state, resources, garrison, and alliance status."
+    },
+    "/users/{userId}/claimed_rewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/ClaimedReward" },
+      "description": "Immutable single-claim receipts for live events and admin gift mail."
     }
   }
 }

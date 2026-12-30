@@ -23,6 +23,16 @@ import { CarvernShopModal } from './components/dashboards/CarvernShopModal';
 import { SummonHouseModal } from './components/dashboards/SummonHouseModal';
 import { BarracksModal } from './components/dashboards/BarracksModal';
 import { ProfileDashboardModal, ProfileTabId } from './components/dashboards/ProfileDashboardModal';
+import { CourtShortcutsModal, CourtShortcutView } from './components/dashboards/CourtShortcutsModal';
+import { AdminConsoleModal } from './components/AdminConsoleModal';
+import { BannedLockScreen } from './components/BannedLockScreen';
+import {
+  PlayerBanRecord,
+  fetchClaimedRewardIds,
+  fetchPlayerAdminMail,
+  fetchPlayerBan,
+  recordRewardClaim,
+} from './game/adminService';
 import { sfx } from './game/audio';
 import {
   ACHIEVEMENT_DEFS,
@@ -54,10 +64,10 @@ import {
   APP_VERSION,
   ReleaseInfo,
   checkLatestGithubRelease,
+  downloadAndInstallApk,
   formatBytesMb,
   readUpdateConfig,
   shouldAutoCheck,
-  triggerApkDownload,
   writeUpdateConfig,
 } from './game/appUpdates';
 import {
@@ -241,6 +251,7 @@ export default function App() {
   const [showWorldAtlas, setShowWorldAtlas] = useState(false);
   const [previewTroop, setPreviewTroop] = useState<'magar' | 'limbu' | 'thakuri' | null>(null);
   const [activeModal, setActiveModal] = useState<BuildingModalId | null>(null);
+  const [courtShortcut, setCourtShortcut] = useState<CourtShortcutView | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabId>('profile');
   const [dash, setDash] = useState<DashboardState>(() => readDashboardState());
   const [bookmarks, setBookmarks] = useState<MapBookmark[]>(() => readBookmarks());
@@ -265,6 +276,11 @@ export default function App() {
   const [backupBusy, setBackupBusy] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<ReleaseInfo | null>(null);
   const [dismissedUpdateTag, setDismissedUpdateTag] = useState<string | null>(() => readUpdateConfig().dismissedTag || null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<number | null>(null);
+  const [activeBan, setActiveBan] = useState<PlayerBanRecord | null>(null);
+  const [showAdminConsole, setShowAdminConsole] = useState(false);
+  const autoUpdateStartedTagRef = useRef<string | null>(null);
   const isNativeApk = isNativeAndroidApp();
   const [isPortraitPhone, setIsPortraitPhone] = useState(false);
   const [hideRotateHint, setHideRotateHint] = useState(false);
@@ -326,6 +342,7 @@ export default function App() {
     setShowSaveModal(false);
     setPreviewTroop(null);
     setActiveModal(null);
+    setCourtShortcut(null);
   }, []);
 
   const openModal = useCallback((modal: BuildingModalId, tab?: ProfileTabId) => {
@@ -533,6 +550,9 @@ export default function App() {
       setMail(res.list);
       engineRef.current?.grantRewardBundle(res.granted, 'Mail Gift');
       showToast(`Claimed gift: ${formatBundle(res.granted)}`);
+      if (id.startsWith('admin_') && userRef.current?.uid) {
+        void recordRewardClaim(userRef.current.uid, id.slice('admin_'.length), 'mail');
+      }
     },
     [mail, showToast],
   );
@@ -1169,6 +1189,89 @@ export default function App() {
     };
   }, []);
 
+  const refreshPlayerBan = useCallback(async (uid?: string | null) => {
+    const target = uid ?? userRef.current?.uid;
+    if (!target) {
+      setActiveBan(null);
+      return;
+    }
+    const ban = await fetchPlayerBan(target);
+    setActiveBan(ban);
+  }, []);
+
+  // Check active suspension & sync live admin broadcast/gift mail on sign-in
+  useEffect(() => {
+    if (!user?.uid) {
+      setActiveBan(null);
+      return;
+    }
+    let active = true;
+    void fetchPlayerBan(user.uid).then((ban) => {
+      if (active) setActiveBan(ban);
+    });
+    void (async () => {
+      const [adminMails, claimed] = await Promise.all([
+        fetchPlayerAdminMail(user.uid),
+        fetchClaimedRewardIds(user.uid),
+      ]);
+      if (!active || adminMails.length === 0) return;
+      for (const am of adminMails) {
+        const localId = `admin_${am.id}`;
+        const hasAlready = mail.some((m) => m.id === localId);
+        if (!hasAlready) {
+          const isClaimed = claimed.has(am.id);
+          setMail((prev) =>
+            prev.some((m) => m.id === localId)
+              ? prev
+              : [
+                  {
+                    id: localId,
+                    category: 'system',
+                    title: am.title,
+                    sender: 'Royal Admin',
+                    body: am.body,
+                    ts: am.createdAtMs || Date.now(),
+                    read: false,
+                    gift: am.hasRewards ? am.rewards : undefined,
+                    giftClaimed: isClaimed,
+                  },
+                  ...prev,
+                ],
+          );
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [user?.uid]);
+
+  const handleInstallUpdate = useCallback(
+    async (release: ReleaseInfo) => {
+      if (!release.apkUrl || updateBusy) return;
+      setUpdateBusy(true);
+      setUpdateProgress(isNativeApk ? 0 : null);
+      try {
+        const outcome = await downloadAndInstallApk(
+          release.apkUrl,
+          'EMFRW2-release.apk',
+          (pct) => setUpdateProgress(pct >= 0 ? pct : null),
+        );
+        if (outcome.mode === 'needs_permission') {
+          showToast('Enable "Allow from this source" once to install updates in place.');
+        } else if (outcome.mode === 'native_started') {
+          showToast('Update downloaded! Tap Install to upgrade without losing data.');
+        } else {
+          showToast('Downloading latest signed EMFRW2 release APK...');
+        }
+      } finally {
+        setUpdateBusy(false);
+        setUpdateProgress(null);
+      }
+    },
+    [isNativeApk, showToast, updateBusy],
+  );
+
   // Permanent GitHub Release auto-update checker (bound to dinkardangur-source/EMFRW2)
   useEffect(() => {
     let active = true;
@@ -1192,6 +1295,14 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVis);
     };
   }, []);
+
+  // On native Android APKs, automatically start downloading newer signed updates once per tag.
+  useEffect(() => {
+    if (!isNativeApk || !availableUpdate?.isNewer || !availableUpdate.apkUrl) return;
+    if (autoUpdateStartedTagRef.current === availableUpdate.tagName) return;
+    autoUpdateStartedTagRef.current = availableUpdate.tagName;
+    void handleInstallUpdate(availableUpdate);
+  }, [availableUpdate, handleInstallUpdate, isNativeApk]);
 
   const scheduleCloudSave = useCallback((payload: SavePayload) => {
     const activeUser = userRef.current;
@@ -1612,6 +1723,7 @@ export default function App() {
           isNativeApk={isNativeApk}
           onSignIn={() => { void handleSignIn(); }}
           onPlayOffline={handlePlayOffline}
+          onOpenAdmin={() => setShowAdminConsole(true)}
         />
       )}
 
@@ -1862,13 +1974,14 @@ export default function App() {
               type="button"
               onClick={() => {
                 sfx.init();
-                openModal('profile', 'quest');
+                closeAllOverlays();
+                setCourtShortcut('quest');
               }}
               className={`relative rounded-lg px-1.5 py-1 min-w-[44px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
-                activeModal === 'profile' && profileInitialTab === 'quest' ? 'ornate-btn-active' : 'ornate-btn'
+                courtShortcut === 'quest' ? 'ornate-btn-active' : 'ornate-btn'
               }`}
-              aria-label="Open Quests"
-              title="Quests"
+              aria-label="Open Quests & Festival Events"
+              title="Quests & Nepalese Festival Events"
             >
               <FantasyIcon name="quests" size={22} />
               <span className="text-[8.5px] font-bold text-[#ffe49c]">Quest</span>
@@ -1883,10 +1996,11 @@ export default function App() {
               type="button"
               onClick={() => {
                 sfx.init();
-                openModal('profile', 'inventory');
+                closeAllOverlays();
+                setCourtShortcut('inventory');
               }}
               className={`relative rounded-lg px-1.5 py-1 min-w-[48px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
-                activeModal === 'profile' && profileInitialTab === 'inventory' ? 'ornate-btn-active' : 'ornate-btn'
+                courtShortcut === 'inventory' ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open Inventory"
               title="Inventory"
@@ -1899,10 +2013,11 @@ export default function App() {
               type="button"
               onClick={() => {
                 sfx.init();
-                openModal('profile', 'report');
+                closeAllOverlays();
+                setCourtShortcut('report');
               }}
               className={`relative rounded-lg px-1.5 py-1 min-w-[44px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
-                activeModal === 'profile' && profileInitialTab === 'report' ? 'ornate-btn-active' : 'ornate-btn'
+                courtShortcut === 'report' ? 'ornate-btn-active' : 'ornate-btn'
               }`}
               aria-label="Open Reports"
               title="Reports & Royal Mail"
@@ -2010,7 +2125,6 @@ export default function App() {
             <ProfileDashboardModal
               snap={snap}
               dash={dash}
-              mail={mail}
               initialTab={profileInitialTab}
               onUpdateProfile={(patch: Partial<RulerProfile>) => {
                 setDash((prev) => ({ ...prev, profile: { ...prev.profile, ...patch } }));
@@ -2018,21 +2132,10 @@ export default function App() {
               }}
               onClaimVipDaily={handleClaimVipDaily}
               onClaimAchievement={handleClaimAchievement}
-              onClaimQuest={(qId) => engineRef.current?.claimQuest(qId)}
-              onUseInventoryItem={handleUseInventoryItem}
               onToggleViewMode={() => engineRef.current?.toggleViewMode()}
               onToggleAudio={handleToggleAudio}
               onToggleMusic={handleToggleMusic}
               onOpenSettings={() => setShowSaveModal(true)}
-              onReadMail={(id) => setMail((prev) => markMailRead(prev, id))}
-              onReadAllMail={() => setMail((prev) => markAllMailRead(prev))}
-              onClaimMailGift={handleClaimMailGift}
-              onDeleteMail={(id) => setMail((prev) => deleteMailItem(prev, id))}
-              onJumpToMailCoords={(x, y) => {
-                sfx.init();
-                if (snap.viewMode === 'kingdom') engineRef.current?.setViewMode('world');
-                engineRef.current?.teleportTo(x + 0.5, y + 0.5);
-              }}
               onResetKingdom={() => {
                 void handleResetWorld();
               }}
@@ -2042,7 +2145,28 @@ export default function App() {
               backupBusy={backupBusy}
               onBackupNow={() => { void handleBackupNow(); }}
               initialRelease={availableUpdate}
+              onOpenAdmin={() => setShowAdminConsole(true)}
               onClose={() => setActiveModal(null)}
+            />
+          )}
+          {courtShortcut && (
+            <CourtShortcutsModal
+              view={courtShortcut}
+              snap={snap}
+              dash={dash}
+              mail={mail}
+              onClaimQuest={(qId) => engineRef.current?.claimQuest(qId)}
+              onUseInventoryItem={handleUseInventoryItem}
+              onReadMail={(id) => setMail((prev) => markMailRead(prev, id))}
+              onReadAllMail={() => setMail((prev) => markAllMailRead(prev))}
+              onClaimMailGift={handleClaimMailGift}
+              onDeleteMail={(id) => setMail((prev) => deleteMailItem(prev, id))}
+              onJumpToMailCoords={(x, y) => {
+                sfx.init();
+                if (snap.viewMode === 'kingdom') engineRef.current?.setViewMode('world');
+                engineRef.current?.teleportTo(x + 0.5, y + 0.5);
+              }}
+              onClose={() => setCourtShortcut(null)}
             />
           )}
         </>
@@ -2068,11 +2192,18 @@ export default function App() {
           {availableUpdate.apkUrl ? (
             <button
               type="button"
-              onClick={() => triggerApkDownload(availableUpdate.apkUrl!, 'EMFRW2-debug.apk')}
-              className="ornate-btn-gold rounded-lg px-2.5 py-1 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              disabled={updateBusy}
+              onClick={() => { void handleInstallUpdate(availableUpdate); }}
+              className="ornate-btn-gold rounded-lg px-2.5 py-1 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-75"
             >
               <Download className="w-3 h-3" />
-              <span>Download</span>
+              <span>
+                {updateBusy
+                  ? updateProgress !== null
+                    ? `${updateProgress}%`
+                    : 'Downloading...'
+                  : 'Update Now'}
+              </span>
             </button>
           ) : (
             <a
@@ -2121,6 +2252,30 @@ export default function App() {
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-40 hud-surface rounded-lg px-4 py-2 text-xs font-medium text-[#ffe9b0] pointer-events-none whitespace-nowrap max-w-[90vw] truncate">
           {toastMsg}
         </div>
+      )}
+
+      {/* Banned Player Full-Screen Lock */}
+      {user && activeBan && (
+        <BannedLockScreen
+          ban={activeBan}
+          uid={user.uid}
+          onRefresh={() => refreshPlayerBan(user.uid)}
+          onSignOut={() => {
+            void signOutAccount().then(() => {
+              setActiveBan(null);
+              setUser(null);
+            });
+          }}
+        />
+      )}
+
+      {/* Royal Admin Control Panel */}
+      {showAdminConsole && (
+        <AdminConsoleModal
+          currentUser={user}
+          onToast={showToast}
+          onClose={() => setShowAdminConsole(false)}
+        />
       )}
     </div>
   );

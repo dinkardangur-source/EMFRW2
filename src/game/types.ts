@@ -307,7 +307,7 @@ export const TROOP_TYPES: Record<TroopType, TroopDef> = {
     attack: 24,
     defense: 3,
     speed: 3.55,
-    range: 9.5,
+    range: 2.6,
     attackSpeed: 1.05,
     carryCapacity: 20,
     gatherRate: 5.5,
@@ -349,13 +349,13 @@ export interface MonsterDef {
 }
 
 export const MONSTER_TYPES: Record<MonsterType, MonsterDef> = {
-  slime:    { id: 'slime',    name: 'Slime',         level: 1, hp: 65,  attack: 9,  defense: 1, spd: 1.9, detectRange: 10, reward: { gold: 7, food: 3 },                  color: 0x39e575, scale: 0.85 },
-  goblin:   { id: 'goblin',   name: 'Goblin Raider', level: 2, hp: 95,  attack: 13, defense: 2, spd: 2.7, detectRange: 12, reward: { gold: 12, wood: 5 },                 color: 0x5d9637, scale: 0.95 },
-  skeleton: { id: 'skeleton', name: 'Skeleton',      level: 3, hp: 130, attack: 17, defense: 3, spd: 2.4, detectRange: 12, reward: { gold: 15, stone: 6 },                color: 0xe7dfd0, scale: 1.0 },
-  orc:      { id: 'orc',      name: 'Orc Brute',     level: 4, hp: 210, attack: 24, defense: 5, spd: 2.1, detectRange: 13, reward: { gold: 24, food: 8 },                 color: 0x3d6e2f, scale: 1.25 },
-  yeti:     { id: 'yeti',     name: 'Frost Yeti',    level: 5, hp: 270, attack: 29, defense: 6, spd: 2.0, detectRange: 13, reward: { gold: 30, crystal: 4 },              color: 0xdff2ff, scale: 1.38 },
-  golem:    { id: 'golem',    name: 'Rock Golem',    level: 6, hp: 390, attack: 35, defense: 9, spd: 1.5, detectRange: 12, reward: { gold: 40, stone: 20, crystal: 5 },   color: 0x707782, scale: 1.55 },
-  dragon:   { id: 'dragon',   name: 'Fire Dragon',   level: 8, hp: 680, attack: 48, defense: 8, spd: 3.1, detectRange: 16, reward: { gold: 95, crystal: 14 },             color: 0xc92c24, scale: 1.75, flying: true },
+  slime:    { id: 'slime',    name: 'Slime',         level: 2,  hp: 360,  attack: 10, defense: 2,  spd: 1.9, detectRange: 10, reward: { gold: 18, food: 10 },                 color: 0x39e575, scale: 0.85 },
+  goblin:   { id: 'goblin',   name: 'Goblin Raider', level: 3,  hp: 540,  attack: 14, defense: 3,  spd: 2.7, detectRange: 12, reward: { gold: 30, wood: 14 },                 color: 0x5d9637, scale: 0.95 },
+  skeleton: { id: 'skeleton', name: 'Skeleton',      level: 4,  hp: 760,  attack: 18, defense: 4,  spd: 2.4, detectRange: 12, reward: { gold: 42, stone: 18 },                color: 0xe7dfd0, scale: 1.0 },
+  orc:      { id: 'orc',      name: 'Orc Brute',     level: 5,  hp: 1100, attack: 25, defense: 6,  spd: 2.1, detectRange: 13, reward: { gold: 60, food: 22 },                 color: 0x3d6e2f, scale: 1.25 },
+  yeti:     { id: 'yeti',     name: 'Frost Yeti',    level: 6,  hp: 1450, attack: 31, defense: 7,  spd: 2.0, detectRange: 13, reward: { gold: 78, crystal: 8 },               color: 0xdff2ff, scale: 1.38 },
+  golem:    { id: 'golem',    name: 'Rock Golem',    level: 8,  hp: 2100, attack: 38, defense: 10, spd: 1.5, detectRange: 12, reward: { gold: 110, stone: 45, crystal: 12 },  color: 0x707782, scale: 1.55 },
+  dragon:   { id: 'dragon',   name: 'Fire Dragon',   level: 10, hp: 3200, attack: 52, defense: 11, spd: 3.1, detectRange: 16, reward: { gold: 220, crystal: 26 },             color: 0xc92c24, scale: 1.75, flying: true },
 };
 
 export interface TimeModeDef {
@@ -706,6 +706,8 @@ export interface SelectedSnapshot {
   compassLabel?: string;
   distanceKm?: number;
   bearingDeg?: number;
+  etaSec?: number;
+  finishSec?: number;
   upgradeEndsAt?: number;
   upgradeDurationSec?: number;
   // monster
@@ -849,6 +851,7 @@ export interface QuestSaveData {
   trainsDone: number;
   dispatchesDone: number;
   summonsDone: number;
+  gathersDone?: number;
 }
 
 export interface SavePayload {
@@ -1022,12 +1025,16 @@ export interface UpgradeJob {
 export interface MissionSnapshot {
   squadId: number;
   kind: 'attack' | 'gather' | 'move' | 'return';
+  phase?: 'marching' | 'fighting' | 'mining' | 'returning';
   targetName: string;
+  targetLevel?: number;
   units: number;
   cardinal: string;
   bearingDeg: number;
   km: number;
   etaSec: number;
+  finishSec?: number;
+  remainingPct?: number;
   compassLabel: string;
 }
 
@@ -1035,6 +1042,8 @@ export interface MissionSnapshot {
 export function getSpeedUpCrystalCost(msRemaining: number): number {
   return Math.max(1, Math.ceil(Math.max(0, msRemaining) / 12000));
 }
+
+export type QuestCategory = 'kingdom' | 'festival';
 
 export type QuestId =
   | 'ring_bell'
@@ -1044,7 +1053,12 @@ export type QuestId =
   | 'slay_3'
   | 'research_1'
   | 'trade_1'
-  | 'castle_lv2';
+  | 'castle_lv2'
+  | 'dashain_durga'
+  | 'tihar_lights'
+  | 'holi_battle'
+  | 'maghe_harvest'
+  | 'bisket_towers';
 
 export interface QuestDef {
   id: QuestId;
@@ -1052,6 +1066,8 @@ export interface QuestDef {
   desc: string;
   goal: number;
   reward: Partial<Resources>;
+  category?: QuestCategory;
+  festivalTag?: string;
 }
 
 export const QUEST_DEFS: QuestDef[] = [
@@ -1061,6 +1077,7 @@ export const QUEST_DEFS: QuestDef[] = [
     desc: 'Ring the Big Bell Watchtower right of the Main Gate.',
     goal: 1,
     reward: { gold: 40, crystal: 3 },
+    category: 'kingdom',
   },
   {
     id: 'build_plots_2',
@@ -1068,6 +1085,7 @@ export const QUEST_DEFS: QuestDef[] = [
     desc: 'Construct buildings on 2 Kingdom plot slots.',
     goal: 2,
     reward: { wood: 55, stone: 45, crystal: 4 },
+    category: 'kingdom',
   },
   {
     id: 'dispatch_squad',
@@ -1075,6 +1093,7 @@ export const QUEST_DEFS: QuestDef[] = [
     desc: 'Dispatch a squad to attack or gather on the World Map.',
     goal: 1,
     reward: { food: 45, gold: 35, crystal: 3 },
+    category: 'kingdom',
   },
   {
     id: 'train_3',
@@ -1082,6 +1101,7 @@ export const QUEST_DEFS: QuestDef[] = [
     desc: 'Complete or finish 3 troop training orders.',
     goal: 3,
     reward: { food: 60, gold: 50, crystal: 5 },
+    category: 'kingdom',
   },
   {
     id: 'slay_3',
@@ -1089,6 +1109,7 @@ export const QUEST_DEFS: QuestDef[] = [
     desc: 'Defeat 3 monsters roaming the World Map.',
     goal: 3,
     reward: { gold: 75, stone: 40, crystal: 6 },
+    category: 'kingdom',
   },
   {
     id: 'research_1',
@@ -1096,6 +1117,7 @@ export const QUEST_DEFS: QuestDef[] = [
     desc: 'Upgrade any technology in the Research Lab.',
     goal: 1,
     reward: { gold: 65, crystal: 5 },
+    category: 'kingdom',
   },
   {
     id: 'trade_1',
@@ -1103,6 +1125,7 @@ export const QUEST_DEFS: QuestDef[] = [
     desc: 'Complete a purchase or trade at the Carvern Shop.',
     goal: 1,
     reward: { wood: 50, food: 50, crystal: 4 },
+    category: 'kingdom',
   },
   {
     id: 'castle_lv2',
@@ -1110,6 +1133,53 @@ export const QUEST_DEFS: QuestDef[] = [
     desc: 'Upgrade your Royal Castle to unlock 3 more plot slots.',
     goal: 2,
     reward: { gold: 120, stone: 80, wood: 80, crystal: 10 },
+    category: 'kingdom',
+  },
+  // --- Nepalese Festival Event Quests ---
+  {
+    id: 'dashain_durga',
+    title: 'Dashain: Durga Victory Event',
+    desc: 'Honor Goddess Durga’s triumph by defeating 5 monsters on the World Map.',
+    goal: 5,
+    reward: { gold: 180, food: 120, crystal: 12 },
+    category: 'festival',
+    festivalTag: 'Dashain',
+  },
+  {
+    id: 'tihar_lights',
+    title: 'Tihar: Festival of Lights Event',
+    desc: 'Construct 3 Kingdom courtyard buildings to light the realm with diyo lamps.',
+    goal: 3,
+    reward: { gold: 140, wood: 110, crystal: 10 },
+    category: 'festival',
+    festivalTag: 'Tihar',
+  },
+  {
+    id: 'holi_battle',
+    title: 'Fagu Purnima (Holi): Battle Event',
+    desc: 'Dispatch 3 marching squads to battle or rally under the spring festival banners.',
+    goal: 3,
+    reward: { gold: 150, food: 100, stone: 80, crystal: 10 },
+    category: 'festival',
+    festivalTag: 'Fagu Purnima',
+  },
+  {
+    id: 'maghe_harvest',
+    title: 'Maghe Sankranti: Harvest Feast Event',
+    desc: 'Complete 2 resource gathering trips returning home to fill the winter feast stores.',
+    goal: 2,
+    reward: { food: 220, wood: 120, gold: 90, crystal: 9 },
+    category: 'festival',
+    festivalTag: 'Maghe Sankranti',
+  },
+  {
+    id: 'bisket_towers',
+    title: 'Bisket Jatra: New Year Tower Event',
+    desc: 'Raise your Citadel & Rising Towers to combined Level 3 for the Nepalese New Year.',
+    goal: 3,
+    reward: { stone: 180, wood: 160, gold: 150, crystal: 15 },
+    category: 'festival',
+    festivalTag: 'Bisket Jatra',
   },
 ];
 
@@ -1122,5 +1192,7 @@ export interface QuestSnapshot {
   complete: boolean;
   claimed: boolean;
   reward: Partial<Resources>;
+  category?: QuestCategory;
+  festivalTag?: string;
 }
 

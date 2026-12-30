@@ -30,6 +30,7 @@ interface AuthPortal3DProps {
   isNativeApk?: boolean;
   onSignIn: () => void;
   onPlayOffline?: () => void;
+  onOpenAdmin?: () => void;
 }
 
 interface EraMeta {
@@ -167,6 +168,7 @@ export function AuthPortal3D({
   isNativeApk = false,
   onSignIn,
   onPlayOffline,
+  onOpenAdmin,
 }: AuthPortal3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const eraRef = useRef(0);
@@ -806,6 +808,17 @@ export function AuthPortal3D({
                   <div className="text-[11px] text-[#fca5a5] font-medium max-w-sm sm:text-right leading-snug">
                     {errorMsg}
                   </div>
+                )}
+
+                {onOpenAdmin && (
+                  <button
+                    type="button"
+                    onClick={onOpenAdmin}
+                    className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#d4b67c]/85 hover:text-[#ffe49c] underline-offset-2 hover:underline cursor-pointer"
+                  >
+                    <Shield className="w-3 h-3" />
+                    <span>Admin Portal</span>
+                  </button>
                 )}
               </div>
             </div>

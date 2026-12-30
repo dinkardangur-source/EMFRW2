@@ -7,12 +7,40 @@ import { LimbuAnimState, LimbuRigRefs, updateLimbuRigPose } from './limbuRig';
 import { ThakuriAnimState, ThakuriRigRefs, updateThakuriRigPose } from './thakuriRig';
 import { createSafeWebGLRenderer, disposeSafeWebGLRenderer } from './webglSupport';
 import { KingdomScene } from './kingdom';
-import { canResolveMonsterStrike, MONSTER_ATTACK_CYCLE, MONSTER_WINDUP, monsterWindupProgress } from './monsterCombat';
+import {
+  canResolveMonsterStrike,
+  getMonsterMeleeReach,
+  getMonsterStrikeDamage,
+  getTroopHpBarColor,
+  MONSTER_ATTACK_CYCLE,
+  MONSTER_DEATH_FALL_SECONDS,
+  MONSTER_WINDUP,
+  monsterWindupProgress,
+  selectMonsterCleaveTargets,
+  TROOP_HIT_FLASH_SECONDS,
+} from './monsterCombat';
 import { MOTION, travelPhase, workerPosition } from './motionTiming';
 import { createAttack, advanceAttack, canCommitAttack, segmentSphereContact, monsterBodyVolume, HIT_REACTION_SECONDS, hitReaction, type AttackAction, type StrikeTarget, type Point3 } from './combatSync';
 import { MeadowDetail } from './meadowDetail';
 import { RealmEffects } from './realmEffects';
 import { GroundingShadows, type GroundAnchor } from './groundingShadows';
+import {
+  CitadelGatePoints,
+  NavProgressState,
+  computeCitadelGatePoints,
+  createNavState,
+  findGridPath,
+  isPastGateThreshold,
+  resetNavProgress,
+  tickStuckWatchdog,
+} from './pathfinding';
+import {
+  applyPacedMonsterDamage,
+  estimateMiningFinishSec,
+  getMonsterTargetDuration,
+  getResourceNodeLevel,
+  getResourceReserveCap,
+} from './pacing';
 import { buildTileSprites, generateWorld2048, grassTint, hash2 } from './terrain';
 import {
   ACTIVE_CHUNK_RADIUS,
@@ -128,6 +156,7 @@ interface ResourceNode {
   ty: number;
   kind: string;
   resType: ResourceKey;
+  level: number;
   amt: number;
   remaining: number;
   hp: number;
@@ -184,6 +213,8 @@ interface MonsterEntity {
   warningRing: THREE.Mesh;
   phase: number;
   chunkSpawnKey: string | null;
+  combatStartedAt: number | null;
+  targetDurationSec: number;
 }
 
 type TroopOrder =
@@ -218,6 +249,8 @@ interface TroopEntity {
   selected: boolean;
   atkCooldown: number;
   recoilAnim: number;
+  hitFlash: number;
+  flashMesh?: THREE.Mesh;
   walkPhase: number;
   minePhase: number;
   pendingAtk: AttackAction | null;
@@ -229,6 +262,7 @@ interface TroopEntity {
   mesh: THREE.Group;
   hpEl: HTMLDivElement;
   phase: number;
+  nav: NavProgressState;
 }
 
 interface EscortEntry {
@@ -258,6 +292,7 @@ interface SquadEntity {
   /** True when this squad is a gathering/mining convoy (or returning with mined cargo). */
   isGatherConvoy: boolean;
   convoyResType: ResourceKey | null;
+  convoyDelivered?: boolean;
   /** 3D group holding 4 Thakuri Cavalry + 4 Magar Infantry + 4 Limbu Archers + Wooden Supply Cart. */
   escortGroup: THREE.Group | null;
   escortEntries: EscortEntry[];
@@ -266,6 +301,11 @@ interface SquadEntity {
   cartCargoGroup: THREE.Group | null;
   cartCargoLoaded: boolean;
   cartWheelAngle: number;
+  nav: NavProgressState;
+  returnStage: 'apron' | 'interior';
+  combatSyncTimer: number;
+  settleTimer: number;
+  gateTarget: (CitadelGatePoints & { building: BuildingEntity | null }) | null;
 }
 
 interface GateSpawnItem {
@@ -318,6 +358,7 @@ const _targetVec = new THREE.Vector3();
 const _arrowGeo = new THREE.ConeGeometry(0.055, 0.5, 5);
 _arrowGeo.rotateX(Math.PI / 2);
 const _orbGeo = new THREE.SphereGeometry(0.14, 7, 7);
+const _troopFlashGeo = new THREE.CapsuleGeometry(0.32, 0.56, 4, 8);
 
 export class RealmEngine {
   private cb: EngineCallbacks;
@@ -415,6 +456,7 @@ export class RealmEngine {
   private tradesDone = 0;
   private trainsDone = 0;
   private dispatchesDone = 0;
+  private gathersDone = 0;
   private summonsDone = 0;
   private graphicsQuality: GraphicsQuality = 'high';
   private showGrid = false; // Clean cinematic terrain by default; saved user preference still wins.
@@ -467,7 +509,20 @@ export class RealmEngine {
   private readonly kingdomEffects = new RealmEffects();
   private floatTexts: FloatTextEntity[] = [];
   private impactReactions=new Map<THREE.Group,{remaining:number;dx:number;dz:number}>();
-  private fallenVisuals:Array<{mesh:THREE.Group;age:number;startY:number;startXRot:number;startZRot:number}>=[];
+  private fallenVisuals: Array<{
+    mesh: THREE.Group;
+    age: number;
+    startY: number;
+    startXRot: number;
+    startZRot: number;
+    duration: number;
+    isMonster?: boolean;
+    scale?: number;
+    startScale?: number;
+    wispTimer?: number;
+    x?: number;
+    z?: number;
+  }> = [];
   private landmarkHitLabels=new Map<string,{el:HTMLDivElement;remaining:number}>();
 
 
@@ -796,6 +851,7 @@ export class RealmEngine {
       this.trainsDone = Math.max(0, Math.floor(s.quests.trainsDone || 0));
       this.dispatchesDone = Math.max(0, Math.floor(s.quests.dispatchesDone || 0));
       this.summonsDone = Math.max(0, Math.floor(s.quests.summonsDone || 0));
+      this.gathersDone = Math.max(0, Math.floor(s.quests.gathersDone || 0));
     }
     if (s.savedAt) this.lastSavedAt = s.savedAt;
   }
@@ -902,6 +958,7 @@ export class RealmEngine {
     this.trainsDone = 0;
     this.dispatchesDone = 0;
     this.summonsDone = 0;
+    this.gathersDone = 0;
   }
 
   /**
@@ -1155,12 +1212,16 @@ export class RealmEngine {
         else if (tile === TileType.SAND && rv < 0.015)  { kind = 'stone'; resType = 'stone'; amt = 32; hp = 30; }
 
         if (kind) {
+          const distTiles = Math.hypot(tx - HOME_X, ty - HOME_Y);
+          const isRichBiome = tile === TileType.ROCK || tile === TileType.LAVA || tile === TileType.SNOW || resType === 'crystal' || resType === 'gold';
+          const level = getResourceNodeLevel(distTiles, isRichBiome, hash2(tx, ty, this.seed + 7719));
+          const maxReserve = getResourceReserveCap(level, resType);
           const mesh = this.models.createResourceMesh(kind);
           mesh.position.set(tx + 0.5, 0, ty + 0.5);
           mesh.rotation.y = hash2(tx, ty, this.seed + 551) * Math.PI * 2;
-          mesh.scale.setScalar(0.86 + hash2(tx, ty, this.seed + 881) * 0.32);
+          mesh.scale.setScalar((0.86 + hash2(tx, ty, this.seed + 881) * 0.28) * (1 + (level - 1) * 0.05));
           this.resourceGroup.add(mesh);
-          ch.resources.push({ tx, ty, kind, resType, amt, remaining: amt, hp, maxHp: hp, mesh, shake: 0 });
+          ch.resources.push({ tx, ty, kind, resType, level, amt: maxReserve, remaining: maxReserve, hp, maxHp: hp, mesh, shake: 0 });
         }
       }
     }
@@ -1513,6 +1574,8 @@ export class RealmEngine {
       warningRing,
       phase: Math.random() * Math.PI * 2,
       chunkSpawnKey,
+      combatStartedAt: null,
+      targetDurationSec: getMonsterTargetDuration(info.level),
     };
     this.monsters.push(m);
     return m;
@@ -1520,21 +1583,25 @@ export class RealmEngine {
 
   private removeMonsterAtIndex(i: number, grantReward = true): void {
     const m = this.monsters[i];
-    this.monsterGroup.remove(m.mesh,m.warningRing);
+    const mScale = MONSTER_TYPES[m.type].scale;
+    this.monsterGroup.remove(m.mesh, m.warningRing);
     this.impactReactions.delete(m.mesh);
-    if(grantReward)this.queueFallenVisual(m.mesh);
+    if (grantReward) {
+      this.queueFallenVisual(m.mesh, { isMonster: true, scale: mScale, x: m.x, z: m.z });
+    }
     m.hpEl.remove();
     if (grantReward) {
       if (m.chunkSpawnKey) this.killedMonsters.add(m.chunkSpawnKey);
       this.kills++;
       sfx.kill({ x: m.x, z: m.z });
-      this.spawnBurst(m.x, 0.8, m.z, MONSTER_TYPES[m.type].color, 14);
+      // Primary billowing gray-brown dust cloud & rising dark smoke plume.
+      this.worldEffects.smokeDeath(m.x, Math.max(0.28, mScale * 0.42), m.z, mScale);
       const parts: string[] = [];
       (Object.entries(m.reward) as Array<[ResourceKey, number]>).forEach(([k, v]) => {
         this.res[k] += v;
         parts.push(`+${v} ${k}`);
       });
-      this.addFloatText(m.x, 1.5, m.z, parts.join(' '), '#ffd166');
+      this.addFloatText(m.x, Math.max(1.5, mScale * 1.1 + 0.8), m.z, parts.join(' '), '#ffd166');
       this.scheduleSave();
     }
     if (this.selected?.kind === 'monster' && this.selected.ref === m) this.selected = null;
@@ -1543,19 +1610,23 @@ export class RealmEngine {
 
   private damageMonster(m: MonsterEntity, rawAttack: number, mult = 1, source?:{x:number;z:number}): void {
     if (m.hp <= 0) return;
+    if (m.combatStartedAt === null) m.combatStartedAt = this.time;
+    const elapsedSec = Math.max(0, this.time - m.combatStartedAt);
     const dmg = calculateDamage(rawAttack, m.defense, mult, 3);
-    const before=m.hp;
-    m.hp = Math.max(0, m.hp - dmg);
+    const paced = applyPacedMonsterDamage(m.hp, m.maxHp, dmg, elapsedSec, m.targetDurationSec);
+    const before = m.hp;
+    m.hp = paced.nextHp;
     m.hitFlash = HIT_REACTION_SECONDS;
-    this.markImpact(m.mesh,m.x,m.z,source);
+    this.markImpact(m.mesh, m.x, m.z, source);
+    const shownDmg = Math.max(1, before - m.hp || Math.min(dmg, 3));
     // Coalesce simultaneous squad hits into a single readable damage number.
     const label=this.floatTexts.find(f=>f.damageId===m.id && this.time-(f.lastDamageAt??-2)<.20 && f.age<.34);
     if(label){
-      label.damageTotal=(label.damageTotal??0)+(before-m.hp);label.el.textContent=`-${label.damageTotal}`;
+      label.damageTotal=(label.damageTotal??0)+shownDmg;label.el.textContent=`-${label.damageTotal}`;
       label.lastDamageAt=this.time;
     } else if(this.viewMode==='world' && Math.hypot(m.x-this.camTarget.x,m.z-this.camTarget.z)<45){
-      const f=this.addFloatText(m.x,MONSTER_TYPES[m.type].scale*.85+.8,m.z,`-${before-m.hp}`,'#ffc6a0');
-      f.damageId=m.id;f.damageTotal=before-m.hp;f.lastDamageAt=this.time;
+      const f=this.addFloatText(m.x,MONSTER_TYPES[m.type].scale*.85+.8,m.z,`-${shownDmg}`,'#ffc6a0');
+      f.damageId=m.id;f.damageTotal=shownDmg;f.lastDamageAt=this.time;
       if(mult>=1.1)sfx.cavalryCharge({x:m.x,z:m.z});
       else sfx.swordHit({x:m.x,z:m.z});
       this.spawnBurst(m.x,monsterBodyVolume(m.type,MONSTER_TYPES[m.type].scale,m.x,m.z).center.y,m.z,0xe2ac73,4);
@@ -1613,6 +1684,7 @@ export class RealmEngine {
       selected: false,
       atkCooldown: 0,
       recoilAnim: 0,
+      hitFlash: 0,
       walkPhase: 0,
       minePhase: 0,
       pendingAtk: null,
@@ -1624,6 +1696,7 @@ export class RealmEngine {
       mesh,
       hpEl,
       phase: Math.random() * Math.PI * 2,
+      nav: createNavState(x, z),
     };
     this.troops.push(tr);
     return tr;
@@ -1666,7 +1739,7 @@ export class RealmEngine {
 
   private landmarkReach(id:string,type:TroopType):number {
     const def=this.worldLandmarkDefs.find(d=>d.id===id);
-    return (def?.tier==='congress'?5.8:3.8)+(type==='limbu'?2.5:0);
+    return (def?.tier==='congress'?5.8:3.8)+(type==='limbu'?0.8:0);
   }
 
   private startTroopAttack(tr:TroopEntity,target:StrikeTarget):void {
@@ -1704,11 +1777,63 @@ export class RealmEngine {
     this.impactReactions.set(mesh,{remaining:HIT_REACTION_SECONDS,dx:dx/len,dz:dz/len});
   }
 
-  private queueFallenVisual(mesh:THREE.Group):void {
-    if(!mesh.visible||this.viewMode!=='world')return;
-    if(this.fallenVisuals.length>=18){const old=this.fallenVisuals.shift();if(old)this.fxGroup.remove(old.mesh);}
+  private triggerTroopHitFlash(tr: TroopEntity): void {
+    tr.hitFlash = TROOP_HIT_FLASH_SECONDS;
+    if (!tr.flashMesh && tr.mesh.visible) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff2b2b,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const shell = new THREE.Mesh(_troopFlashGeo, mat);
+      shell.position.y = tr.type === 'thakuri' ? 0.92 : 0.62;
+      if (tr.type === 'thakuri') shell.scale.set(1.38, 1.25, 1.65);
+      shell.renderOrder = 6;
+      tr.mesh.add(shell);
+      tr.flashMesh = shell;
+    }
+    if (tr.flashMesh) {
+      tr.flashMesh.visible = tr.mesh.visible;
+      (tr.flashMesh.material as THREE.MeshBasicMaterial).opacity = 0.62;
+    }
+  }
+
+  private clearTroopHitFlash(tr: TroopEntity): void {
+    tr.hitFlash = 0;
+    if (tr.flashMesh) {
+      tr.mesh.remove(tr.flashMesh);
+      (tr.flashMesh.material as THREE.Material).dispose();
+      tr.flashMesh = undefined;
+    }
+  }
+
+  private queueFallenVisual(
+    mesh: THREE.Group,
+    opts?: { isMonster?: boolean; scale?: number; x?: number; z?: number },
+  ): void {
+    if (!mesh.visible || this.viewMode !== 'world') return;
+    if (this.fallenVisuals.length >= 18) {
+      const old = this.fallenVisuals.shift();
+      if (old) this.fxGroup.remove(old.mesh);
+    }
     this.fxGroup.add(mesh);
-    this.fallenVisuals.push({mesh,age:0,startY:mesh.position.y,startXRot:mesh.rotation.x,startZRot:mesh.rotation.z});
+    const isMonster = !!opts?.isMonster;
+    this.fallenVisuals.push({
+      mesh,
+      age: 0,
+      startY: mesh.position.y,
+      startXRot: mesh.rotation.x,
+      startZRot: mesh.rotation.z,
+      duration: isMonster ? MONSTER_DEATH_FALL_SECONDS : 0.55,
+      isMonster,
+      scale: opts?.scale ?? 1,
+      startScale: mesh.scale.x || 1,
+      wispTimer: 0.14,
+      x: opts?.x ?? mesh.position.x,
+      z: opts?.z ?? mesh.position.z,
+    });
   }
 
   private spawnBurst(x: number, y: number, z: number, color: number, count = 8, view: ViewMode = 'world'): void {
@@ -1773,13 +1898,44 @@ export class RealmEngine {
     return best;
   }
 
+  private followNavWaypoint(
+    nav: NavProgressState,
+    x: number,
+    z: number,
+    goalX: number,
+    goalZ: number,
+    ignoreBuilding?: BuildingEntity,
+    forceRepath = false,
+  ): { x: number; z: number } {
+    const goalChanged = Math.hypot(goalX - nav.goalX, goalZ - nav.goalZ) > 1.1;
+    if (forceRepath || goalChanged || nav.waypoints.length === 0) {
+      nav.goalX = goalX;
+      nav.goalZ = goalZ;
+      nav.waypoints = findGridPath(
+        x,
+        z,
+        goalX,
+        goalZ,
+        (px, pz) => this.isPositionBlocked(px, pz, ignoreBuilding),
+      );
+    }
+    while (
+      nav.waypoints.length > 1 &&
+      Math.hypot(nav.waypoints[0].x - x, nav.waypoints[0].z - z) < 0.72
+    ) {
+      nav.waypoints.shift();
+    }
+    return nav.waypoints[0] ?? { x: goalX, z: goalZ };
+  }
+
   private moveWithAvoidance(
-    entity: { x: number; z: number; mesh: THREE.Group },
+    entity: { x: number; z: number; mesh: THREE.Group; nav?: NavProgressState },
     targetX: number,
     targetZ: number,
     speed: number,
     dt: number,
     flying = false,
+    ignoreBuilding?: BuildingEntity,
   ): boolean {
     const dx = targetX - entity.x;
     const dz = targetZ - entity.z;
@@ -1797,8 +1953,9 @@ export class RealmEngine {
       return true;
     }
 
-    // Try direct step, then steer around solid obstacles/water
-    const angles = [0, 0.55, -0.55, 1.1, -1.1, 1.6, -1.6];
+    const sgn = entity.nav ? entity.nav.detourSign : 1;
+    // Try direct step, then steer around solid obstacles/water preferring persistent detour side
+    const angles = [0, 0.45 * sgn, -0.45 * sgn, 0.95 * sgn, -0.95 * sgn, 1.45 * sgn, -1.45 * sgn, 2.0 * sgn, -2.0 * sgn];
     for (const a of angles) {
       const cos = Math.cos(a);
       const sin = Math.sin(a);
@@ -1806,13 +1963,14 @@ export class RealmEngine {
       const sz = dirX * sin + dirZ * cos;
       const nx = entity.x + sx * step;
       const nz = entity.z + sz * step;
-      if (!this.isPositionBlocked(nx, nz)) {
+      if (!this.isPositionBlocked(nx, nz, ignoreBuilding)) {
         entity.x = nx;
         entity.z = nz;
         entity.mesh.rotation.y = Math.atan2(sx, sz);
         return true;
       }
     }
+    if (entity.nav) entity.nav.detourSign = -entity.nav.detourSign;
     return false;
   }
 
@@ -1886,7 +2044,7 @@ export class RealmEngine {
     return { x: HOME_X + 0.5, z: HOME_Y + 0.5 };
   }
 
-  private getNearestCitadelGate(x: number, z: number): { x: number; z: number; building: BuildingEntity | null } {
+  private getNearestCitadelGatePoints(x: number, z: number): CitadelGatePoints & { building: BuildingEntity | null } {
     let best: BuildingEntity | null = null;
     let bestD = Infinity;
     for (const b of this.buildings) {
@@ -1899,29 +2057,26 @@ export class RealmEngine {
       }
     }
     if (best) {
-      // Gate faces local +Z, rotated by CASTLE_ROTATION_RAD (135°).
-      const r = best.size * 0.5 + 0.55;
-      const gx = best.x + Math.sin(CASTLE_ROTATION_RAD) * r;
-      const gz = best.z + Math.cos(CASTLE_ROTATION_RAD) * r;
-      if (!this.isPositionBlocked(gx, gz, best)) {
-        return { x: gx, z: gz, building: best };
+      const pts = computeCitadelGatePoints(best.x, best.z, best.size, CASTLE_ROTATION_RAD);
+      if (!this.isPositionBlocked(pts.apronX, pts.apronZ, best)) {
+        return { ...pts, building: best };
       }
-      // Fallback along unblocked perimeter around the rotated castle
+      // Fallback apron along unblocked perimeter around the rotated castle
       for (const ang of [CASTLE_ROTATION_RAD + 0.55, CASTLE_ROTATION_RAD - 0.55, 0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
-        const fx = best.x + Math.sin(ang) * r;
-        const fz = best.z + Math.cos(ang) * r;
-        if (!this.isPositionBlocked(fx, fz, best)) {
-          return { x: fx, z: fz, building: best };
+        const alt = computeCitadelGatePoints(best.x, best.z, best.size, ang);
+        if (!this.isPositionBlocked(alt.apronX, alt.apronZ, best)) {
+          return { ...pts, apronX: alt.apronX, apronZ: alt.apronZ, building: best };
         }
       }
-      return { x: gx, z: gz, building: best };
+      return { ...pts, building: best };
     }
-    const r = 2.05;
-    return {
-      x: HOME_X + 0.5 + Math.sin(CASTLE_ROTATION_RAD) * r,
-      z: HOME_Y + 0.5 + Math.cos(CASTLE_ROTATION_RAD) * r,
-      building: null,
-    };
+    const pts = computeCitadelGatePoints(HOME_X + 0.5, HOME_Y + 0.5, 3, CASTLE_ROTATION_RAD);
+    return { ...pts, building: null };
+  }
+
+  private getNearestCitadelGate(x: number, z: number): { x: number; z: number; building: BuildingEntity | null } {
+    const pts = this.getNearestCitadelGatePoints(x, z);
+    return { x: pts.apronX, z: pts.apronZ, building: pts.building };
   }
 
   private getGarrisonWithQueued(): TroopCounts {
@@ -2500,6 +2655,11 @@ export class RealmEngine {
       cartCargoGroup: null,
       cartCargoLoaded: false,
       cartWheelAngle: 0,
+      nav: createNavState(ax, az),
+      returnStage: 'apron',
+      combatSyncTimer: 0,
+      settleTimer: 0,
+      gateTarget: null,
     };
     for (const tr of members) {
       tr.squadId = sq.id;
@@ -2539,6 +2699,11 @@ export class RealmEngine {
       const amt = Math.floor(tr.carryAmount);
       this.res[tr.carryType] += amt;
       this.addFloatText(tr.x, 1.5, tr.z, `+${amt} ${tr.carryType}`, '#86efac');
+      const sq = tr.squadId ? this.squads.find((s) => s.id === tr.squadId) : undefined;
+      if (!sq || !sq.convoyDelivered) {
+        if (sq) sq.convoyDelivered = true;
+        this.gathersDone++;
+      }
       tr.carryAmount = 0;
       tr.carryType = null;
     }
@@ -2775,6 +2940,17 @@ export class RealmEngine {
     for (const tr of this.troops) this.setTroopSelected(tr, false);
     this.selected = { kind: 'building', ref: b };
     this.camDesiredTarget.set(b.x, 0, b.z);
+    this.emitSnapshot();
+  }
+
+  focusSquad(squadId: number): void {
+    const sq = this.squads.find((s) => s.id === squadId);
+    if (!sq) return;
+    if (this.viewMode !== 'world') {
+      this.setViewMode('world');
+    }
+    this.teleportTo(sq.anchorX, sq.anchorZ);
+    this.showOrderMarker(sq.anchorX, sq.anchorZ, sq.routeColor || 0x5eead4);
     this.emitSnapshot();
   }
 
@@ -3174,6 +3350,11 @@ export class RealmEngine {
         case 'research_1':     progress = researchSum; break;
         case 'trade_1':        progress = this.tradesDone; break;
         case 'castle_lv2':     progress = citadelLv; break;
+        case 'dashain_durga':  progress = this.kills; break;
+        case 'tihar_lights':   progress = builtPlots; break;
+        case 'holi_battle':    progress = this.dispatchesDone; break;
+        case 'maghe_harvest':  progress = this.gathersDone; break;
+        case 'bisket_towers':  progress = citadelLv; break;
       }
       const clamped = Math.min(q.goal, progress);
       const complete = clamped >= q.goal;
@@ -3187,6 +3368,8 @@ export class RealmEngine {
         complete,
         claimed,
         reward: q.reward,
+        category: q.category || 'kingdom',
+        festivalTag: q.festivalTag,
       };
     });
   }
@@ -4027,13 +4210,20 @@ export class RealmEngine {
         const mesh = this.models.createResourceMesh(kind);
         mesh.position.set(item.tx + 0.5, 0, item.ty + 0.5);
         this.resourceGroup.add(mesh);
+        const fallbackLevel = getResourceNodeLevel(
+          Math.hypot(item.tx - HOME_X, item.ty - HOME_Y),
+          resType === 'crystal' || resType === 'gold',
+          hash2(item.tx, item.ty, this.seed + 7719),
+        );
+        const fallbackAmt = getResourceReserveCap(fallbackLevel, resType);
         node = {
           tx: item.tx,
           ty: item.ty,
           kind,
           resType,
-          amt: resType === 'crystal' ? 28 : 55,
-          remaining: resType === 'crystal' ? 28 : 55,
+          level: fallbackLevel,
+          amt: fallbackAmt,
+          remaining: fallbackAmt,
           hp: 40,
           maxHp: 40,
           mesh,
@@ -4573,6 +4763,7 @@ export class RealmEngine {
         trainsDone: this.trainsDone,
         dispatchesDone: this.dispatchesDone,
         summonsDone: this.summonsDone,
+        gathersDone: this.gathersDone,
       },
       worldLandmarks: Object.fromEntries(
         Object.entries(this.worldLandmarkStates).map(([k, v]) => [
@@ -4727,6 +4918,12 @@ export class RealmEngine {
       const queuedUnits = this.gateSpawnQueue.filter((q) => q.order.kind === 'attack' && q.order.monsterId === m.id).length;
       const distance = Math.round(Math.hypot(m.x - homePos.x, m.z - homePos.z));
       const comp = getCompassInfo(m.x - homePos.x, m.z - homePos.z, WORLD_TILE_KM);
+      const effSpeed = TROOP_TYPES.magar.speed * (Date.now() < this.bellBuffUntil ? 1.2 : 1);
+      const etaSec = Math.max(0, Math.ceil(distance / Math.max(0.5, effSpeed)));
+      const fightRemSec =
+        m.combatStartedAt !== null
+          ? Math.max(0, Math.ceil(m.targetDurationSec - (this.time - m.combatStartedAt)))
+          : m.targetDurationSec;
       selData = {
         kind: 'monster',
         id: m.id,
@@ -4745,23 +4942,31 @@ export class RealmEngine {
         compassLabel: comp.label,
         distanceKm: comp.km,
         bearingDeg: comp.bearingDeg,
+        etaSec,
+        finishSec: fightRemSec,
         activeUnits: fieldUnits + queuedUnits,
       };
     } else if (this.selected?.kind === 'resource') {
       const r = this.selected.ref;
       const rx = r.tx + 0.5;
       const rz = r.ty + 0.5;
-      const fieldUnits = this.troops.filter((t) => t.order.kind === 'gather' && t.order.tx === r.tx && t.order.ty === r.ty).length;
+      const fieldTroops = this.troops.filter((t) => t.order.kind === 'gather' && t.order.tx === r.tx && t.order.ty === r.ty);
+      const fieldUnits = fieldTroops.length;
       const queuedUnits = this.gateSpawnQueue.filter((q) => q.order.kind === 'gather' && q.order.tx === r.tx && q.order.ty === r.ty).length;
       const distance = Math.round(Math.hypot(rx - homePos.x, rz - homePos.z));
       const comp = getCompassInfo(rx - homePos.x, rz - homePos.z, WORLD_TILE_KM);
+      const effSpeed = TROOP_TYPES.magar.speed * (Date.now() < this.bellBuffUntil ? 1.2 : 1);
+      const etaSec = Math.max(0, Math.ceil(distance / Math.max(0.5, effSpeed)));
+      const activeRate = fieldTroops.reduce((sum, t) => sum + t.gatherRate, 0);
+      const finishSec = activeRate > 0 ? estimateMiningFinishSec(r.remaining, activeRate) : undefined;
       selData = {
         kind: 'resource',
         id: r.tx * WORLD_SIZE + r.ty,
         name: RESOURCE_NODE_NAMES[r.kind] || r.kind,
-        subtitle: `${r.resType.charAt(0).toUpperCase() + r.resType.slice(1)} · ${comp.label}`,
+        subtitle: `Lv.${r.level} ${r.resType.charAt(0).toUpperCase() + r.resType.slice(1)} · ${comp.label}`,
         hp: r.remaining,
         maxHp: r.amt,
+        level: r.level,
         tx: r.tx,
         ty: r.ty,
         resType: r.resType,
@@ -4772,6 +4977,8 @@ export class RealmEngine {
         compassLabel: comp.label,
         distanceKm: comp.km,
         bearingDeg: comp.bearingDeg,
+        etaSec,
+        finishSec,
         activeUnits: fieldUnits + queuedUnits,
       };
     } else if (this.selected?.kind === 'troop') {
@@ -4878,46 +5085,78 @@ export class RealmEngine {
     for (const sq of this.squads) {
       if (sq.order.kind === 'idle') continue;
       let targetName = 'Waypoint';
+      let targetLevel: number | undefined;
       let tx = sq.anchorX;
       let tz = sq.anchorZ;
+      let finishSec: number | undefined;
+      let remainingPct: number | undefined;
       const orderKind: MissionSnapshot['kind'] = sq.order.kind === 'capture' ? 'attack' : sq.order.kind;
+      let phase: MissionSnapshot['phase'] =
+        sq.order.kind === 'return' ? 'returning' : sq.advancing ? 'marching' : 'marching';
       if (sq.order.kind === 'attack') {
         const mid = sq.order.monsterId;
         const m = this.monsters.find((mm) => mm.id === mid);
         targetName = m ? m.name : 'Monster';
-        if (m) { tx = m.x; tz = m.z; }
+        if (m) {
+          tx = m.x;
+          tz = m.z;
+          targetLevel = m.level;
+          remainingPct = Math.max(0, Math.min(100, (m.hp / Math.max(1, m.maxHp)) * 100));
+          finishSec =
+            m.combatStartedAt !== null
+              ? Math.max(0, Math.ceil(m.targetDurationSec - (this.time - m.combatStartedAt)))
+              : m.targetDurationSec;
+          phase = sq.advancing ? 'marching' : 'fighting';
+        }
       } else if (sq.order.kind === 'capture') {
         const lid = sq.order.landmarkId;
         const ld = this.worldLandmarkDefs.find((dd) => dd.id === lid);
         targetName = ld ? ld.name : 'Shrine';
         if (ld) { tx = ld.tx + 0.5; tz = ld.ty + 0.5; }
+        phase = sq.advancing ? 'marching' : 'fighting';
       } else if (sq.order.kind === 'gather') {
         const node = this.getResourceAt(sq.order.tx, sq.order.ty);
         targetName = node ? RESOURCE_NODE_NAMES[node.kind] || node.resType : sq.order.resType;
         tx = sq.order.tx + 0.5;
         tz = sq.order.ty + 0.5;
+        if (node) {
+          targetLevel = node.level;
+          remainingPct = Math.max(0, Math.min(100, (node.remaining / Math.max(1, node.amt)) * 100));
+          const membersRate = sq.memberIds.reduce((sum, id) => {
+            const tr = this.troops.find((t) => t.id === id);
+            return sum + (tr ? tr.gatherRate : 6.0);
+          }, 0);
+          finishSec = estimateMiningFinishSec(node.remaining, membersRate);
+        }
+        phase = sq.advancing ? 'marching' : 'mining';
       } else if (sq.order.kind === 'move') {
         targetName = `(${Math.floor(sq.order.x)}, ${Math.floor(sq.order.z)})`;
         tx = sq.order.x;
         tz = sq.order.z;
+        phase = 'marching';
       } else if (sq.order.kind === 'return') {
         targetName = 'Citadel Gate';
-        tx = homePos.x;
-        tz = homePos.z;
+        tx = sq.gateTarget ? sq.gateTarget.apronX : homePos.x;
+        tz = sq.gateTarget ? sq.gateTarget.apronZ : homePos.z;
+        phase = 'returning';
       }
-      const comp = getCompassInfo(tx - homePos.x, tz - homePos.z, WORLD_TILE_KM);
+      const comp = getCompassInfo(tx - sq.anchorX, tz - sq.anchorZ, WORLD_TILE_KM);
       const sqDist = Math.hypot(tx - sq.anchorX, tz - sq.anchorZ);
       const effSpeed = TROOP_TYPES.magar.speed * (Date.now() < this.bellBuffUntil ? 1.2 : 1);
       const etaSec = Math.max(0, Math.ceil(sqDist / Math.max(0.5, effSpeed)));
       activeMissions.push({
         squadId: sq.id,
         kind: orderKind,
+        phase,
         targetName,
+        targetLevel,
         units: sq.memberIds.length,
         cardinal: comp.cardinal,
         bearingDeg: comp.bearingDeg,
         km: comp.km,
         etaSec,
+        finishSec,
+        remainingPct,
         compassLabel: comp.label,
       });
     }
@@ -5713,6 +5952,32 @@ export class RealmEngine {
           flags.forEach((f) => { f.rotation.y = Math.sin(this.time * 4.5 + b.id) * 0.25; });
         }
       }
+      const gateDoors = b.mesh.userData.gateDoors as
+        | { leftPivot: THREE.Group; rightPivot: THREE.Group; openness: number }
+        | undefined;
+      if (gateDoors && !b.isEnemy) {
+        const pts = computeCitadelGatePoints(b.x, b.z, b.size, CASTLE_ROTATION_RAD);
+        let doorNeeded = false;
+        for (const sq of this.squads) {
+          if (Math.hypot(sq.anchorX - pts.apronX, sq.anchorZ - pts.apronZ) <= 5.2 ||
+              Math.hypot(sq.anchorX - pts.thresholdX, sq.anchorZ - pts.thresholdZ) <= 3.2) {
+            doorNeeded = true;
+            break;
+          }
+        }
+        if (!doorNeeded) {
+          for (const tr of this.troops) {
+            if (Math.hypot(tr.x - pts.apronX, tr.z - pts.apronZ) <= 4.0) {
+              doorNeeded = true;
+              break;
+            }
+          }
+        }
+        if (!doorNeeded && this.gateSpawnQueue.length > 0) doorNeeded = true;
+        gateDoors.openness = THREE.MathUtils.damp(gateDoors.openness, doorNeeded ? 1 : 0, doorNeeded ? 7 : 4.5, dt);
+        gateDoors.leftPivot.rotation.y = gateDoors.openness * 1.42;
+        gateDoors.rightPivot.rotation.y = -gateDoors.openness * 1.42;
+      }
 
       const def = BUILDINGS[b.type];
       if (!b.isEnemy && def.range && def.dmg && def.fireRate) {
@@ -5817,61 +6082,58 @@ export class RealmEngine {
       let destZ = sq.anchorZ;
       let routeColor = 0x5eead4;
       let stopDist = 0.25;
+      let ignoreBuilding: BuildingEntity | undefined;
+
+      const beginSquadReturn = (colorOverride?: number) => {
+        let ax = 0; let az = 0;
+        for (const tr of members) { ax += tr.x; az += tr.z; }
+        sq.anchorX = ax / members.length;
+        sq.anchorZ = az / members.length;
+        this.assignGridSlots(members, sq.isGatherConvoy ? undefined : sq.visualRepIds);
+        const gatePts = this.getNearestCitadelGatePoints(sq.anchorX, sq.anchorZ);
+        sq.gateTarget = gatePts;
+        sq.returnStage = 'apron';
+        sq.order = { kind: 'return' };
+        sq.heading = Math.atan2(gatePts.apronX - sq.anchorX, gatePts.apronZ - sq.anchorZ);
+        sq.advancing = true;
+        sq.combatSyncTimer = 0;
+        sq.settleTimer = 0;
+        sq.nav.waypoints = [];
+        resetNavProgress(sq.nav, sq.anchorX, sq.anchorZ);
+        for (const tr of members) {
+          tr.order = { kind: 'return' };
+          tr.pendingAtk = null;
+          tr.nav.waypoints = [];
+          resetNavProgress(tr.nav, tr.x, tr.z);
+        }
+        destX = gatePts.apronX;
+        destZ = gatePts.apronZ;
+        routeColor = colorOverride ?? (members.some((m2) => m2.carryAmount > 0) ? 0xfbbf24 : 0x5eead4);
+        stopDist = 0.65;
+      };
 
       if (sq.order.kind === 'attack') {
         const mid = sq.order.monsterId;
         const m = this.monsters.find((mm) => mm.id === mid && mm.hp > 0);
         if (!m) {
-          // Monster defeated: re-center formation & march all survivors home together
-          let ax = 0; let az = 0;
-          for (const tr of members) { ax += tr.x; az += tr.z; }
-          sq.anchorX = ax / members.length;
-          sq.anchorZ = az / members.length;
-          this.assignGridSlots(members, sq.isGatherConvoy ? undefined : sq.visualRepIds);
-          const gate = this.getNearestCitadelGate(sq.anchorX, sq.anchorZ);
-          sq.order = { kind: 'return' };
-          sq.heading = Math.atan2(gate.x - sq.anchorX, gate.z - sq.anchorZ);
-          sq.advancing = true;
-          for (const tr of members) {
-            tr.order = { kind: 'return' };
-            tr.pendingAtk = null;
-          }
-          destX = gate.x;
-          destZ = gate.z;
-          routeColor = members.some((m2) => m2.carryAmount > 0) ? 0xfbbf24 : 0x5eead4;
-          stopDist = 0.9;
+          beginSquadReturn();
         } else {
           destX = m.x;
           destZ = m.z;
           routeColor = 0xf87171;
-          stopDist = 2.4;
+          // Close-range combat engagement so Limbu archers & melee halt together inside 2–3 tiles
+          stopDist = sq.advancing ? 2.15 : 2.95;
         }
       } else if (sq.order.kind === 'gather') {
         const r = this.getResourceAt(sq.order.tx, sq.order.ty);
         const allFull = members.every((tr) => tr.carryAmount >= tr.carryCapacity - 0.05);
         if (!r || r.remaining <= 0 || allFull) {
-          let ax = 0; let az = 0;
-          for (const tr of members) { ax += tr.x; az += tr.z; }
-          sq.anchorX = ax / members.length;
-          sq.anchorZ = az / members.length;
-          this.assignGridSlots(members, sq.isGatherConvoy ? undefined : sq.visualRepIds);
-          const gate = this.getNearestCitadelGate(sq.anchorX, sq.anchorZ);
-          sq.order = { kind: 'return' };
-          sq.heading = Math.atan2(gate.x - sq.anchorX, gate.z - sq.anchorZ);
-          sq.advancing = true;
-          for (const tr of members) {
-            tr.order = { kind: 'return' };
-            tr.pendingAtk = null;
-          }
-          destX = gate.x;
-          destZ = gate.z;
-          routeColor = members.some((m2) => m2.carryAmount > 0) ? 0xfbbf24 : 0x5eead4;
-          stopDist = 0.9;
+          beginSquadReturn();
         } else {
           destX = r.tx + 0.5;
           destZ = r.ty + 0.5;
           routeColor = 0x34d399;
-          stopDist = 2.25;
+          stopDist = 1.65;
         }
       } else if (sq.order.kind === 'move') {
         destX = sq.order.x;
@@ -5883,35 +6145,39 @@ export class RealmEngine {
         const ld = this.worldLandmarkDefs.find((dd) => dd.id === lid);
         const ls = this.worldLandmarkStates[lid];
         if (!ld || !ls || ls.owner === 'player') {
-          let ax = 0; let az = 0;
-          for (const tr of members) { ax += tr.x; az += tr.z; }
-          sq.anchorX = ax / members.length;
-          sq.anchorZ = az / members.length;
-          this.assignGridSlots(members, sq.isGatherConvoy ? undefined : sq.visualRepIds);
-          const gate = this.getNearestCitadelGate(sq.anchorX, sq.anchorZ);
-          sq.order = { kind: 'return' };
-          sq.heading = Math.atan2(gate.x - sq.anchorX, gate.z - sq.anchorZ);
-          sq.advancing = true;
-          for (const tr of members) {
-            tr.order = { kind: 'return' };
-            tr.pendingAtk = null;
-          }
-          destX = gate.x;
-          destZ = gate.z;
-          routeColor = 0xfacc15;
-          stopDist = 0.9;
+          beginSquadReturn(0xfacc15);
         } else {
           destX = ld.tx + 0.5;
           destZ = ld.ty + 0.5;
           routeColor = ld.colorNum;
-          stopDist = ld.tier === 'congress' ? 5.2 : 3.2;
+          stopDist = ld.tier === 'congress' ? 5.0 : 3.1;
         }
       } else if (sq.order.kind === 'return') {
-        const gate = this.getNearestCitadelGate(sq.anchorX, sq.anchorZ);
-        destX = gate.x;
-        destZ = gate.z;
+        if (!sq.gateTarget) {
+          sq.gateTarget = this.getNearestCitadelGatePoints(sq.anchorX, sq.anchorZ);
+        }
+        const gatePts = sq.gateTarget;
         routeColor = members.some((m2) => m2.carryAmount > 0) ? 0xfbbf24 : 0x5eead4;
-        stopDist = 0.9;
+        if (sq.returnStage === 'apron') {
+          destX = gatePts.apronX;
+          destZ = gatePts.apronZ;
+          stopDist = 0.72;
+          if (Math.hypot(destX - sq.anchorX, destZ - sq.anchorZ) <= stopDist) {
+            // Stage 2: march straight through the open double doors into the gate interior!
+            sq.returnStage = 'interior';
+            sq.nav.waypoints = [];
+            resetNavProgress(sq.nav, sq.anchorX, sq.anchorZ);
+            destX = gatePts.interiorX;
+            destZ = gatePts.interiorZ;
+            ignoreBuilding = gatePts.building ?? undefined;
+            stopDist = 0.25;
+          }
+        } else {
+          destX = gatePts.interiorX;
+          destZ = gatePts.interiorZ;
+          ignoreBuilding = gatePts.building ?? undefined;
+          stopDist = 0.25;
+        }
       }
 
       const dDest = Math.hypot(destX - sq.anchorX, destZ - sq.anchorZ);
@@ -5920,12 +6186,20 @@ export class RealmEngine {
 
       if (dDest > stopDist) {
         sq.advancing = true;
-        const dx = destX - sq.anchorX;
-        const dz = destZ - sq.anchorZ;
-        const dirX = dx / dDest;
-        const dirZ = dz / dDest;
-        const step = Math.min(dDest - stopDist * 0.5, sqSpeed * dt);
-        const angles = [0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5];
+        sq.settleTimer = 0;
+        sq.combatSyncTimer = 0;
+        const steer =
+          sq.order.kind === 'return' && sq.returnStage === 'interior'
+            ? { x: destX, z: destZ }
+            : this.followNavWaypoint(sq.nav, sq.anchorX, sq.anchorZ, destX, destZ, ignoreBuilding, false);
+        const sdx = steer.x - sq.anchorX;
+        const sdz = steer.z - sq.anchorZ;
+        const sdist = Math.hypot(sdx, sdz) || 1;
+        const dirX = sdx / sdist;
+        const dirZ = sdz / sdist;
+        const step = Math.min(dDest, sqSpeed * dt);
+        const sgn = sq.nav.detourSign;
+        const angles = [0, 0.45 * sgn, -0.45 * sgn, 0.95 * sgn, -0.95 * sgn, 1.45 * sgn, -1.45 * sgn, 2.0 * sgn, -2.0 * sgn];
         let movedDirX = dirX;
         let movedDirZ = dirZ;
         let stepped = false;
@@ -5936,7 +6210,7 @@ export class RealmEngine {
           const sz = dirX * sin + dirZ * cos;
           const nx = sq.anchorX + sx * step;
           const nz = sq.anchorZ + sz * step;
-          if (!this.isPositionBlocked(nx, nz)) {
+          if (!this.isPositionBlocked(nx, nz, ignoreBuilding)) {
             sq.anchorX = nx;
             sq.anchorZ = nz;
             movedDirX = sx;
@@ -5945,30 +6219,50 @@ export class RealmEngine {
             break;
           }
         }
-        if (!stepped) {
+        if (sq.order.kind === 'return' && sq.returnStage === 'interior' && !stepped) {
+          // Guide straight inward through the hollow gate passage along the gate axis
           sq.anchorX += dirX * step;
           sq.anchorZ += dirZ * step;
+          movedDirX = dirX;
+          movedDirZ = dirZ;
         }
-        sq.heading = this.dampAngle(sq.heading, Math.atan2(movedDirX, movedDirZ), 8, dt);
+        // Stuck watchdog: automatically recompute a fresh A* detour around newly placed/concave obstacles
+        if (
+          !(sq.order.kind === 'return' && sq.returnStage === 'interior') &&
+          tickStuckWatchdog(sq.nav, sq.anchorX, sq.anchorZ, dt)
+        ) {
+          this.followNavWaypoint(sq.nav, sq.anchorX, sq.anchorZ, destX, destZ, ignoreBuilding, true);
+        }
+        if (sq.order.kind === 'return' && sq.returnStage === 'interior' && sq.gateTarget) {
+          // Align formation squarely with the open doorway axis
+          sq.heading = this.dampAngle(sq.heading, Math.atan2(-sq.gateTarget.axisX, -sq.gateTarget.axisZ), 12, dt);
+        } else {
+          sq.heading = this.dampAngle(sq.heading, Math.atan2(movedDirX, movedDirZ), 8, dt);
+        }
         sq.phase += step * Math.PI * 2 / MOTION.magar.stride;
         const etaSec = Math.max(1, Math.ceil(Math.max(0, dDest - stopDist * 0.5) / Math.max(0.5, sqSpeed)));
         this.updateSquadRouteLine(sq, destX, destZ, routeColor, etaSec);
       } else {
         sq.advancing = false;
         this.clearSquadRouteLine(sq);
-        if (sq.order.kind === 'return') {
-          // Formation reached the Citadel doorway: return members entering the gate together
-          for (const tr of members) {
-            if (Math.hypot(destX - tr.x, destZ - tr.z) <= 4.2) {
-              this.returnTroopToGarrison(tr);
-            }
+        if (sq.order.kind === 'attack' || sq.order.kind === 'capture') {
+          sq.heading = this.dampAngle(sq.heading, Math.atan2(destX - sq.anchorX, destZ - sq.anchorZ), 10, dt);
+          sq.combatSyncTimer = Math.max(0, sq.combatSyncTimer - dt);
+        }
+        if (sq.order.kind === 'return' && sq.returnStage === 'interior') {
+          // Squad crossed deep inside the open Citadel archway — absorb remaining members & unload cargo
+          for (const tr of [...members]) {
+            this.returnTroopToGarrison(tr);
           }
         } else if (sq.order.kind === 'move') {
-          // Check if everyone settled near their grid slot; if so hold formation cleanly
-          const allSettled = members.every((tr) => {
-            const slot = this.slotToWorld(sq.anchorX, sq.anchorZ, sq.heading, tr.formLocalX, tr.formLocalZ);
-            return Math.hypot(slot.x - tr.x, slot.z - tr.z) < 0.3;
-          });
+          sq.settleTimer += dt;
+          // Hold formation once settled or after a short grace timer so one displaced troop never freezes the squad
+          const allSettled =
+            sq.settleTimer >= 0.85 ||
+            members.every((tr) => {
+              const slot = this.slotToWorld(sq.anchorX, sq.anchorZ, sq.heading, tr.formLocalX, tr.formLocalZ);
+              return Math.hypot(slot.x - tr.x, slot.z - tr.z) < 0.35;
+            });
           if (allSettled) {
             this.disposeSquadVisuals(sq);
             for (const tr of members) {
@@ -5982,9 +6276,44 @@ export class RealmEngine {
         }
       }
 
+      // Synchronized close-range attack pulse: whole squad releases volleys & melee swings together
+      if (!sq.advancing && (sq.order.kind === 'attack' || sq.order.kind === 'capture') && sq.combatSyncTimer <= 0) {
+        const targetObj =
+          sq.order.kind === 'attack'
+            ? ({ kind: 'monster' as const, id: sq.order.monsterId })
+            : ({ kind: 'landmark' as const, id: sq.order.landmarkId });
+        const readyToSwing = members.filter((tr) => {
+          if (tr.pendingAtk || tr.atkCooldown > 0) return false;
+          if (sq.order.kind === 'attack') {
+            const m = this.monsters.find((mm) => mm.id === (sq.order as { kind: 'attack'; monsterId: number }).monsterId);
+            return !!m && Math.hypot(m.x - tr.x, m.z - tr.z) <= tr.range + 0.45;
+          }
+          const ld = this.worldLandmarkDefs.find((dd) => dd.id === (sq.order as { kind: 'capture'; landmarkId: string }).landmarkId);
+          return !!ld && Math.hypot(ld.tx + 0.5 - tr.x, ld.ty + 0.5 - tr.z) <= this.landmarkReach(ld.id, tr.type);
+        });
+        if (readyToSwing.length > 0) {
+          for (const tr of readyToSwing) this.startTroopAttack(tr, targetObj);
+          sq.combatSyncTimer = 0.85;
+        }
+      }
+
+      // Absorb individual squad members as soon as they march through the open gate threshold
+      if (sq.order.kind === 'return' && sq.returnStage === 'interior' && sq.gateTarget) {
+        for (const tr of [...members]) {
+          if (isPastGateThreshold(tr.x, tr.z, sq.gateTarget, 0.08)) {
+            this.returnTroopToGarrison(tr);
+          }
+        }
+      }
+
       // Sync 4 Cavalry + 4 Infantry + 4 Archers & animated Wooden Resource Cart convoy
       if (sq.isGatherConvoy && sq.escortGroup) {
-        sq.escortGroup.visible = true;
+        const insideGate =
+          sq.order.kind === 'return' &&
+          sq.returnStage === 'interior' &&
+          !!sq.gateTarget &&
+          isPastGateThreshold(sq.anchorX, sq.anchorZ, sq.gateTarget, -0.05);
+        sq.escortGroup.visible = !insideGate;
         sq.escortGroup.position.set(sq.anchorX, 0, sq.anchorZ);
         sq.escortGroup.rotation.y = sq.heading;
         const shouldLoad = sq.order.kind === 'return' && members.some((m) => m.carryAmount > 0);
@@ -6001,42 +6330,48 @@ export class RealmEngine {
           sq.cartBody.rotation.z = sq.advancing ? Math.sin(sq.phase * 0.45) * 0.025 : 0;
         }
         const escortGathering = sq.order.kind === 'gather' && !sq.advancing;
-        const dx=destX-sq.anchorX,dz=destZ-sq.anchorZ;
-        const localTargetX=dx*Math.cos(sq.heading)-dz*Math.sin(sq.heading);
-        const localTargetZ=dx*Math.sin(sq.heading)+dz*Math.cos(sq.heading);
-        let workerIndex=0;
-        const workerCount=sq.escortEntries.filter(e=>e.type!=='thakuri').length;
-        for (const ent of sq.escortEntries) {
-          const works=escortGathering&&ent.type!=='thakuri';
-          const goal=works?workerPosition(workerIndex++,workerCount,localTargetX,localTargetZ):
-            escortGathering?{x:Math.sign(ent.localX)*2.15,z:Math.abs(ent.localX)>1?-1.5:.5,yaw:Math.sign(ent.localX)*.7}:
-            {x:ent.localX,z:ent.localZ,yaw:0};
-          const distance=Math.hypot(goal.x-ent.mesh.position.x,goal.z-ent.mesh.position.z);
-          const prevX=ent.mesh.position.x,prevZ=ent.mesh.position.z;
-          ent.mesh.position.x=THREE.MathUtils.damp(ent.mesh.position.x,goal.x,7,dt);
-          ent.mesh.position.z=THREE.MathUtils.damp(ent.mesh.position.z,goal.z,7,dt);
-          ent.mesh.rotation.y=this.dampAngle(ent.mesh.rotation.y,goal.yaw,10,dt);
-          const moving=sq.advancing||distance>.18;
-          const state=works&&!moving?'mine':moving?'walk':'idle';
-          ent.walkPhase=travelPhase(ent.walkPhase??0,Math.hypot(ent.mesh.position.x-prevX,ent.mesh.position.z-prevZ),MOTION[ent.type].stride);
-          const opts={strideAngle:sq.advancing?sq.phase+ent.phase*.35:ent.walkPhase,
-            mineProgress:(this.time*.70+ent.phase*.17)%1,enableSlashVfx:false,enableArrowVfx:false};
-          let impact=false;
-          if (ent.type==='magar') {
-            const rig=ent.mesh.userData.magarRig as MagarRigRefs|undefined;
-            if(rig)impact=updateMagarRigPose(rig,state,this.time+ent.phase,dt,opts).mineImpactTriggered;
-          } else if (ent.type==='limbu') {
-            const rig=ent.mesh.userData.limbuRig as LimbuRigRefs|undefined;
-            if(rig)impact=updateLimbuRigPose(rig,state,this.time+ent.phase,dt,opts).mineImpactTriggered;
+        const dx = destX - sq.anchorX;
+        const dz = destZ - sq.anchorZ;
+        const localTargetX = dx * Math.cos(sq.heading) - dz * Math.sin(sq.heading);
+        const localTargetZ = dx * Math.sin(sq.heading) + dz * Math.cos(sq.heading);
+        const totalWorkers = sq.escortEntries.length;
+        for (let ei = 0; ei < totalWorkers; ei++) {
+          const ent = sq.escortEntries[ei];
+          // ALL 12 troops (Magar Infantry, Limbu Archers, AND Thakuri Cavalry) move tight into the resource & mine together!
+          const goal = escortGathering
+            ? workerPosition(ei, totalWorkers, localTargetX, localTargetZ)
+            : { x: ent.localX, z: ent.localZ, yaw: 0 };
+          const distance = Math.hypot(goal.x - ent.mesh.position.x, goal.z - ent.mesh.position.z);
+          const prevX = ent.mesh.position.x;
+          const prevZ = ent.mesh.position.z;
+          ent.mesh.position.x = THREE.MathUtils.damp(ent.mesh.position.x, goal.x, 8.5, dt);
+          ent.mesh.position.z = THREE.MathUtils.damp(ent.mesh.position.z, goal.z, 8.5, dt);
+          ent.mesh.rotation.y = this.dampAngle(ent.mesh.rotation.y, goal.yaw, 11, dt);
+          const moving = sq.advancing || distance > 0.22;
+          const state = escortGathering && !moving ? 'mine' : moving ? 'walk' : 'idle';
+          ent.walkPhase = travelPhase(ent.walkPhase ?? 0, Math.hypot(ent.mesh.position.x - prevX, ent.mesh.position.z - prevZ), MOTION[ent.type].stride);
+          const opts = {
+            strideAngle: sq.advancing ? sq.phase + ent.phase * 0.35 : ent.walkPhase,
+            mineProgress: (this.time * 0.72 + ent.phase * 0.17) % 1,
+            enableSlashVfx: false,
+            enableArrowVfx: false,
+          };
+          let impact = false;
+          if (ent.type === 'magar') {
+            const rig = ent.mesh.userData.magarRig as MagarRigRefs | undefined;
+            if (rig) impact = updateMagarRigPose(rig, state, this.time + ent.phase, dt, opts).mineImpactTriggered;
+          } else if (ent.type === 'limbu') {
+            const rig = ent.mesh.userData.limbuRig as LimbuRigRefs | undefined;
+            if (rig) impact = updateLimbuRigPose(rig, state, this.time + ent.phase, dt, opts).mineImpactTriggered;
           } else {
-            const rig=ent.mesh.userData.thakuriRig as ThakuriRigRefs|undefined;
-            if(rig)updateThakuriRigPose(rig,state,this.time+ent.phase,dt,opts);
+            const rig = ent.mesh.userData.thakuriRig as ThakuriRigRefs | undefined;
+            if (rig) impact = updateThakuriRigPose(rig, state, this.time + ent.phase, dt, opts).mineImpactTriggered;
           }
-          if(impact && !inKingdom && this.time-this.lastGatherSfxAt>.24){
-            this.lastGatherSfxAt=this.time;
-            const res=sq.convoyResType??'stone';
-            this.spawnBurst(destX,.35,destZ,res==='gold'?0xd8b562:res==='crystal'?0x8cd4ea:res==='wood'?0x9b7950:res==='food'?0xbda86e:0xb7afa2,5);
-            if(res==='food'||res==='wood')sfx.chop(res,{x:destX,z:destZ});else sfx.mine(res,{x:destX,z:destZ});
+          if (impact && !inKingdom && this.time - this.lastGatherSfxAt > 0.24) {
+            this.lastGatherSfxAt = this.time;
+            const res = sq.convoyResType ?? 'stone';
+            this.spawnBurst(destX, 0.35, destZ, res === 'gold' ? 0xd8b562 : res === 'crystal' ? 0x8cd4ea : res === 'wood' ? 0x9b7950 : res === 'food' ? 0xbda86e : 0xb7afa2, 5);
+            if (res === 'food' || res === 'wood') sfx.chop(res, { x: destX, z: destZ }); else sfx.mine(res, { x: destX, z: destZ });
           }
         }
       }
@@ -6075,25 +6410,36 @@ export class RealmEngine {
         if(aim){
           tr.mesh.rotation.y=Math.atan2(aim.center.x-tr.x,aim.center.z-tr.z);
         }
-      } else if (sq && tr.order.kind === 'return' && !sq.advancing) {
-        const gate = this.getNearestCitadelGate(tr.x, tr.z);
-        const gd = Math.hypot(gate.x - tr.x, gate.z - tr.z);
-        if (gd <= 1.35) {
+      } else if (sq && tr.order.kind === 'return') {
+        const gatePts = sq.gateTarget ?? this.getNearestCitadelGatePoints(tr.x, tr.z);
+        const insideStage = sq.returnStage === 'interior';
+        if (insideStage && isPastGateThreshold(tr.x, tr.z, gatePts, 0.08)) {
           this.returnTroopToGarrison(tr);
           continue;
         }
-        moving = this.moveWithAvoidance(tr, gate.x, gate.z, effSpeed, dt);
-        inFormationStride = true;
-      } else if (sq && (tr.order.kind === 'move' || tr.order.kind === 'return' || (sq.advancing && (tr.order.kind === 'attack' || tr.order.kind === 'gather' || tr.order.kind === 'capture')))) {
-        // Hold exact rotated grid slot inside the marching squad at synchronized Infantry speed
         const slot = this.slotToWorld(sq.anchorX, sq.anchorZ, sq.heading, tr.formLocalX, tr.formLocalZ);
-        const slotDist = Math.hypot(slot.x - tr.x, slot.z - tr.z);
+        const goalX = insideStage ? gatePts.interiorX : slot.x;
+        const goalZ = insideStage ? gatePts.interiorZ : slot.z;
+        const slotDist = Math.hypot(goalX - tr.x, goalZ - tr.z);
         if (slotDist > 0.08) {
-          // Gentle catch-up only if obstacle-displaced so everyone snaps neatly back into exact ranks
-          const moveSpeed = slotDist > 0.95 ? effSpeed * 1.18 : effSpeed;
-          moving = this.moveWithAvoidance(tr, slot.x, slot.z, moveSpeed, dt);
+          const moveSpeed = slotDist > 0.9 ? effSpeed * 1.2 : effSpeed;
+          const steer = insideStage
+            ? { x: goalX, z: goalZ }
+            : this.followNavWaypoint(tr.nav, tr.x, tr.z, goalX, goalZ, gatePts.building ?? undefined);
+          moving = this.moveWithAvoidance(
+            tr,
+            steer.x,
+            steer.z,
+            moveSpeed,
+            dt,
+            false,
+            gatePts.building ?? undefined,
+          );
           if (moving && slotDist < 0.85) {
             tr.mesh.rotation.y = this.dampAngle(tr.mesh.rotation.y, sq.heading, 12, dt);
+          }
+          if (!insideStage && tickStuckWatchdog(tr.nav, tr.x, tr.z, dt)) {
+            this.followNavWaypoint(tr.nav, tr.x, tr.z, goalX, goalZ, gatePts.building ?? undefined, true);
           }
           inFormationStride = true;
         } else {
@@ -6101,18 +6447,34 @@ export class RealmEngine {
           moving = sq.advancing;
           inFormationStride = sq.advancing;
         }
-
-        // Limbu archers can loose volleys as soon as the formation nears firing range
-        if (tr.order.kind === 'attack' && tr.type === 'limbu') {
-          const m = this.monsters.find((mm) => mm.id === (tr.order as { kind: 'attack'; monsterId: number }).monsterId);
-          if (m && Math.hypot(m.x - tr.x, m.z - tr.z) <= tr.range + 0.35) {
-            this.startTroopAttack(tr,{kind:'monster',id:m.id});
+      } else if (sq && (tr.order.kind === 'move' || (sq.advancing && (tr.order.kind === 'attack' || tr.order.kind === 'gather' || tr.order.kind === 'capture')))) {
+        // Hold exact rotated grid slot inside the marching squad at synchronized Infantry speed; NO shooting from afar while advancing!
+        const slot = this.slotToWorld(sq.anchorX, sq.anchorZ, sq.heading, tr.formLocalX, tr.formLocalZ);
+        const slotDist = Math.hypot(slot.x - tr.x, slot.z - tr.z);
+        if (slotDist > 0.08) {
+          const moveSpeed = slotDist > 0.95 ? effSpeed * 1.22 : effSpeed;
+          const steer = slotDist > 1.8 ? this.followNavWaypoint(tr.nav, tr.x, tr.z, slot.x, slot.z) : slot;
+          moving = this.moveWithAvoidance(tr, steer.x, steer.z, moveSpeed, dt);
+          if (moving && slotDist < 0.85) {
+            tr.mesh.rotation.y = this.dampAngle(tr.mesh.rotation.y, sq.heading, 12, dt);
           }
+          if (tickStuckWatchdog(tr.nav, tr.x, tr.z, dt)) {
+            this.followNavWaypoint(tr.nav, tr.x, tr.z, slot.x, slot.z, undefined, true);
+          }
+          inFormationStride = true;
+        } else {
+          tr.mesh.rotation.y = this.dampAngle(tr.mesh.rotation.y, sq.heading, 12, dt);
+          moving = sq.advancing;
+          inFormationStride = sq.advancing;
         }
       } else if (tr.order.kind === 'move') {
         const d = Math.hypot(tr.order.x - tr.x, tr.order.z - tr.z);
         if (d > 0.35) {
-          moving = this.moveWithAvoidance(tr, tr.order.x, tr.order.z, effSpeed, dt);
+          const steer = this.followNavWaypoint(tr.nav, tr.x, tr.z, tr.order.x, tr.order.z);
+          moving = this.moveWithAvoidance(tr, steer.x, steer.z, effSpeed, dt);
+          if (tickStuckWatchdog(tr.nav, tr.x, tr.z, dt)) {
+            this.followNavWaypoint(tr.nav, tr.x, tr.z, tr.order.x, tr.order.z, undefined, true);
+          }
           this.updateTroopRouteLine(tr, tr.order.x, tr.order.z, 0x5eead4);
         } else {
           tr.order = { kind: 'idle' };
@@ -6125,15 +6487,20 @@ export class RealmEngine {
         } else {
           if (!sq) this.updateTroopRouteLine(tr, m.x, m.z, 0xf87171);
           const fanAng = (tr.id * 2.39996) % (Math.PI * 2);
-          const fanRad = tr.type === 'limbu' ? 1.05 : 0.72;
+          const fanRad = tr.type === 'limbu' ? 1.55 : 0.78;
           const goalX = m.x + Math.cos(fanAng) * fanRad;
           const goalZ = m.z + Math.sin(fanAng) * fanRad;
           const d = Math.hypot(m.x - tr.x, m.z - tr.z);
           if (d > tr.range + 0.35) {
-            moving = this.moveWithAvoidance(tr, goalX, goalZ, effSpeed, dt);
+            const steer = this.followNavWaypoint(tr.nav, tr.x, tr.z, goalX, goalZ);
+            moving = this.moveWithAvoidance(tr, steer.x, steer.z, effSpeed, dt);
+            if (tickStuckWatchdog(tr.nav, tr.x, tr.z, dt)) {
+              this.followNavWaypoint(tr.nav, tr.x, tr.z, goalX, goalZ, undefined, true);
+            }
           } else {
             tr.mesh.rotation.y = Math.atan2(m.x - tr.x, m.z - tr.z);
-            this.startTroopAttack(tr,{kind:'monster',id:m.id});
+            // Squad-coordinated attacks fire from the squad volley sync; solo troops strike on cooldown
+            if (!sq) this.startTroopAttack(tr, { kind: 'monster', id: m.id });
           }
         }
       } else if (tr.order.kind === 'gather') {
@@ -6145,15 +6512,18 @@ export class RealmEngine {
           const rx = r.tx + 0.5;
           const rz = r.ty + 0.5;
           const fanAng = (tr.id * 2.39996) % (Math.PI * 2);
-          const goalX = rx + Math.cos(fanAng) * 0.98;
-          const goalZ = rz + Math.sin(fanAng) * 0.98;
+          const goalX = rx + Math.cos(fanAng) * 0.52;
+          const goalZ = rz + Math.sin(fanAng) * 0.52;
           if (!sq) this.updateTroopRouteLine(tr, rx, rz, 0x34d399);
           const d = Math.hypot(rx - tr.x, rz - tr.z);
           if (tr.carryAmount >= tr.carryCapacity - 0.05) {
-            // Wait neatly beside node if part of a squad until squad finishes & returns together
             if (!sq) tr.order = { kind: 'return' };
-          } else if (d > 1.65) {
-            moving = this.moveWithAvoidance(tr, goalX, goalZ, effSpeed, dt);
+          } else if (d > 1.15) {
+            const steer = this.followNavWaypoint(tr.nav, tr.x, tr.z, goalX, goalZ);
+            moving = this.moveWithAvoidance(tr, steer.x, steer.z, effSpeed, dt);
+            if (tickStuckWatchdog(tr.nav, tr.x, tr.z, dt)) {
+              this.followNavWaypoint(tr.nav, tr.x, tr.z, goalX, goalZ, undefined, true);
+            }
           } else {
             gatheringNow = true;
             gatherTargetPos = { x: rx, z: rz, resType: r.resType };
@@ -6180,26 +6550,45 @@ export class RealmEngine {
           const lx = ld.tx + 0.5;
           const lz = ld.ty + 0.5;
           const d = Math.hypot(lx - tr.x, lz - tr.z);
-          const atkRad=this.landmarkReach(lid,tr.type);
-          if(d>atkRad) {
-            moving = this.moveWithAvoidance(tr, lx, lz, effSpeed, dt);
+          const atkRad = this.landmarkReach(lid, tr.type);
+          if (d > atkRad) {
+            const steer = this.followNavWaypoint(tr.nav, tr.x, tr.z, lx, lz);
+            moving = this.moveWithAvoidance(tr, steer.x, steer.z, effSpeed, dt);
+            if (tickStuckWatchdog(tr.nav, tr.x, tr.z, dt)) {
+              this.followNavWaypoint(tr.nav, tr.x, tr.z, lx, lz, undefined, true);
+            }
           } else {
             tr.mesh.rotation.y = Math.atan2(lx - tr.x, lz - tr.z);
             combatCount++;
-            this.startTroopAttack(tr,{kind:'landmark',id:lid});
+            if (!sq) this.startTroopAttack(tr, { kind: 'landmark', id: lid });
           }
         }
       } else if (tr.order.kind === 'return') {
-        const gate = this.getNearestCitadelGate(tr.x, tr.z);
-        const destX = gate.x;
-        const destZ = gate.z;
-        this.updateTroopRouteLine(tr, destX, destZ, tr.carryAmount > 0 ? 0xfbbf24 : 0x5eead4);
-        const d = Math.hypot(destX - tr.x, destZ - tr.z);
-        if (d > 1.15) {
-          moving = this.moveWithAvoidance(tr, destX, destZ, effSpeed, dt);
-        } else {
+        const gatePts = this.getNearestCitadelGatePoints(tr.x, tr.z);
+        this.updateTroopRouteLine(tr, gatePts.interiorX, gatePts.interiorZ, tr.carryAmount > 0 ? 0xfbbf24 : 0x5eead4);
+        if (isPastGateThreshold(tr.x, tr.z, gatePts, 0.08)) {
           this.returnTroopToGarrison(tr);
           continue;
+        }
+        const dApron = Math.hypot(gatePts.apronX - tr.x, gatePts.apronZ - tr.z);
+        if (dApron > 0.72) {
+          const steer = this.followNavWaypoint(tr.nav, tr.x, tr.z, gatePts.apronX, gatePts.apronZ, gatePts.building ?? undefined);
+          moving = this.moveWithAvoidance(tr, steer.x, steer.z, effSpeed, dt, false, gatePts.building ?? undefined);
+          if (tickStuckWatchdog(tr.nav, tr.x, tr.z, dt)) {
+            this.followNavWaypoint(tr.nav, tr.x, tr.z, gatePts.apronX, gatePts.apronZ, gatePts.building ?? undefined, true);
+          }
+        } else {
+          // Walk straight through the open doorway into the gate interior
+          moving = this.moveWithAvoidance(tr, gatePts.interiorX, gatePts.interiorZ, effSpeed, dt, false, gatePts.building ?? undefined);
+          if (!moving) {
+            const dx = gatePts.interiorX - tr.x;
+            const dz = gatePts.interiorZ - tr.z;
+            const len = Math.hypot(dx, dz) || 1;
+            tr.x += (dx / len) * effSpeed * dt;
+            tr.z += (dz / len) * effSpeed * dt;
+            tr.mesh.rotation.y = Math.atan2(dx, dz);
+            moving = true;
+          }
         }
       } else {
         this.clearRouteLine(tr);
@@ -6364,75 +6753,131 @@ export class RealmEngine {
       sfx.setBattleIntensity(Math.min(1, 0.35 + combatCount * 0.12));
     }
 
-    // 6. Monster AI (idle, patrol, chase, lunge attack, hit recoil, obstacle avoidance)
+    // 6. Monster AI (visible-first target selection, scaled melee reach, cleave injuries, dust/smoke collapse)
     for (let i = this.monsters.length - 1; i >= 0; i--) {
       const m = this.monsters[i];
+      const mDef = MONSTER_TYPES[m.type];
+      const mReach = getMonsterMeleeReach(mDef.scale);
       let target: { x: number; z: number; size?: number } | null = null;
       let tKind: 'troop' | 'building' | null = null;
-      let bestD = m.detectRange;
+      let bestVisD = m.detectRange;
+      let bestVisTroop: TroopEntity | null = null;
+      let bestHiddenD = m.detectRange;
+      let bestHiddenTroop: TroopEntity | null = null;
       let monsterMoving = false;
 
+      // Prefer visible representative fighters so monsters never swing at hidden squad slots.
       for (const tr of this.troops) {
+        if (tr.hp <= 0) continue;
         const d = Math.hypot(tr.x - m.x, tr.z - m.z);
-        if (d < bestD) { bestD = d; target = tr; tKind = 'troop'; }
+        if (d < bestVisD && tr.mesh.visible) {
+          bestVisD = d;
+          bestVisTroop = tr;
+        } else if (d < bestHiddenD && !tr.mesh.visible) {
+          bestHiddenD = d;
+          bestHiddenTroop = tr;
+        }
       }
-      if (!target) {
+      if (bestVisTroop) {
+        target = bestVisTroop;
+        tKind = 'troop';
+      } else if (bestHiddenTroop) {
+        target = bestHiddenTroop;
+        tKind = 'troop';
+      } else {
+        let bestBldD = m.detectRange;
         for (const b of this.buildings) {
           if (b.isEnemy) continue;
           const d = Math.hypot(b.x - m.x, b.z - m.z);
-          if (d < bestD) { bestD = d; target = b; tKind = 'building'; }
+          if (d < bestBldD) { bestBldD = d; target = b; tKind = 'building'; }
         }
       }
 
+      const applyMonsterHitToTroop = (tr: TroopEntity, isCleave: boolean) => {
+        const dmg = getMonsterStrikeDamage(m.attack, tr.defense, mDef.level, isCleave);
+        const applied = Math.min(tr.hp, dmg);
+        tr.hp = Math.max(0, tr.hp - dmg);
+        tr.recoilAnim = HIT_REACTION_SECONDS;
+        this.markImpact(tr.mesh, tr.x, tr.z, { x: m.x, z: m.z });
+        this.triggerTroopHitFlash(tr);
+        if (!inKingdom && Math.hypot(tr.x - this.camTarget.x, tr.z - this.camTarget.z) < 42) {
+          this.addFloatText(
+            tr.x + (isCleave ? (tr.id % 3 - 1) * 0.25 : 0),
+            tr.type === 'thakuri' ? 1.7 : 1.32,
+            tr.z,
+            `-${applied}`,
+            isCleave ? '#fdba74' : '#fca5a5',
+          );
+        }
+        if (tr.hp <= 0) {
+          this.fallenCount++;
+          // Deterministically route 60% of fallen field troops to the Royal Hospital (up to cap)
+          const slot = this.fallenCount % 5;
+          if ((slot === 1 || slot === 3 || slot === 4) && this.getWoundedTotal() < this.getHospitalCap()) {
+            this.wounded[tr.type]++;
+            if (!inKingdom) {
+              this.addFloatText(tr.x, 1.55, tr.z, '+1 Wounded', '#fda4af');
+            }
+          }
+          this.clearTroopHitFlash(tr);
+          this.detachTroopFromSquad(tr);
+          this.clearRouteLine(tr);
+          this.troopGroup.remove(tr.mesh);
+          this.impactReactions.delete(tr.mesh);
+          this.queueFallenVisual(tr.mesh);
+          tr.hpEl.remove();
+          const idx = this.troops.indexOf(tr);
+          if (idx >= 0) this.troops.splice(idx, 1);
+          if (this.selected?.kind === 'troop' && this.selected.ref === tr) this.selected = null;
+          this.scheduleSave();
+        }
+      };
+
       m.atkCooldown = Math.max(0, m.atkCooldown - dt);
       if (m.strikeTarget) {
-        const committed=m.strikeTarget;
-        const committedKind=m.strikeKind;
-        const alive=committed.hp>0 && (committedKind==='troop'
+        const committed = m.strikeTarget;
+        const committedKind = m.strikeKind;
+        const alive = committed.hp > 0 && (committedKind === 'troop'
           ? this.troops.includes(committed as TroopEntity) : this.buildings.includes(committed as BuildingEntity));
-        m.windup=Math.max(0,m.windup-dt);
-        if (m.windup<=0) {
-          m.strikeTarget=null; m.strikeKind=null;
-          const reach=committedKind==='building'?(committed as BuildingEntity).size*.65+.65:1.15;
-          target=committed; tKind=committedKind;
-          m.lungeAnim=.28;
-          if (canResolveMonsterStrike(Math.hypot(committed.x-m.x,committed.z-m.z),reach,alive)) {
-            sfx.monsterAttack({x:m.x,z:m.z});
-            this.spawnBurst(committed.x,.45,committed.z,m.type==='yeti'?0x96dfff:m.type==='dragon'?0xff8b27:0xc9a16c,MONSTER_TYPES[m.type].level>=5?12:5);
+        m.windup = Math.max(0, m.windup - dt);
+        if (m.windup <= 0) {
+          m.strikeTarget = null; m.strikeKind = null;
+          const reach = committedKind === 'building' ? (committed as BuildingEntity).size * 0.65 + 0.65 : mReach;
+          target = committed; tKind = committedKind;
+          m.lungeAnim = 0.28;
+          if (canResolveMonsterStrike(Math.hypot(committed.x - m.x, committed.z - m.z), reach, alive)) {
+            sfx.monsterAttack({ x: m.x, z: m.z });
+            this.spawnBurst(
+              committed.x,
+              0.45,
+              committed.z,
+              m.type === 'yeti' ? 0x96dfff : m.type === 'dragon' ? 0xff8b27 : 0xc9a16c,
+              mDef.level >= 5 ? 10 : 5,
+            );
+            if (!inKingdom) {
+              this.worldEffects.dustWisp(committed.x, 0.28, committed.z, Math.min(1.3, mDef.scale * 0.8), false);
+            }
             if (tKind === 'troop') {
-              const tr = target as TroopEntity;
-              const dmg = calculateDamage(m.attack, tr.defense, 1, 2);
-              const applied=Math.min(tr.hp,dmg);
-              tr.hp = Math.max(0, tr.hp - dmg);
-              tr.recoilAnim=HIT_REACTION_SECONDS;
-              this.markImpact(tr.mesh,tr.x,tr.z,{x:m.x,z:m.z});
-              this.addFloatText(tr.x,1.35,tr.z,`-${applied}`,'#fca5a5');
-              if (tr.hp <= 0) {
-                this.fallenCount++;
-                // Deterministically route 60% of fallen field troops to the Royal Hospital (up to cap)
-                const slot = this.fallenCount % 5;
-                if ((slot === 1 || slot === 3 || slot === 4) && this.getWoundedTotal() < this.getHospitalCap()) {
-                  this.wounded[tr.type]++;
-                }
-                this.detachTroopFromSquad(tr);
-                this.clearRouteLine(tr);
-                this.troopGroup.remove(tr.mesh);
-                this.impactReactions.delete(tr.mesh);this.queueFallenVisual(tr.mesh);
-                tr.hpEl.remove();
-                const idx = this.troops.indexOf(tr);
-                if (idx >= 0) this.troops.splice(idx, 1);
-                if (this.selected?.kind === 'troop' && this.selected.ref === tr) this.selected = null;
-                this.scheduleSave();
+              const primary = target as TroopEntity;
+              const cleaveExtras = selectMonsterCleaveTargets(
+                { id: primary.id, x: primary.x, z: primary.z, hp: primary.hp, visible: primary.mesh.visible, ref: primary },
+                this.troops.map((tr) => ({
+                  id: tr.id, x: tr.x, z: tr.z, hp: tr.hp, visible: tr.mesh.visible, ref: tr,
+                })),
+              );
+              applyMonsterHitToTroop(primary, false);
+              for (const extra of cleaveExtras) {
+                applyMonsterHitToTroop(extra.ref, true);
               }
             } else {
               const b = target as BuildingEntity;
               if (!b.isEnemy && isProtectedBuildingType(b.type)) {
                 b.hp = Math.max(1, b.hp - m.attack);
-                this.markImpact(b.mesh,b.x,b.z,{x:m.x,z:m.z});
+                this.markImpact(b.mesh, b.x, b.z, { x: m.x, z: m.z });
                 this.spawnBurst(b.x, 0.9, b.z, 0xf87171, 4);
               } else {
                 b.hp = Math.max(0, b.hp - m.attack);
-                this.markImpact(b.mesh,b.x,b.z,{x:m.x,z:m.z});
+                this.markImpact(b.mesh, b.x, b.z, { x: m.x, z: m.z });
                 this.spawnBurst(b.x, 0.9, b.z, 0xf87171, 4);
                 if (b.hp <= 0) {
                   this.cb.onToast(`Your ${b.name} was destroyed.`);
@@ -6444,16 +6889,16 @@ export class RealmEngine {
         }
       } else if (target) {
         const d = Math.hypot(target.x - m.x, target.z - m.z);
-        const reach = tKind === 'building' ? (target.size || 1) * 0.65 + 0.65 : 1.15;
+        const reach = tKind === 'building' ? (target.size || 1) * 0.65 + 0.65 : mReach;
         if (d > reach) {
           monsterMoving = this.moveWithAvoidance(m, target.x, target.z, m.spd, dt, m.flying);
         } else {
           m.mesh.rotation.y = Math.atan2(target.x - m.x, target.z - m.z);
           if (m.atkCooldown <= 0) {
-            m.windup=MONSTER_WINDUP[m.type];
-            m.strikeTarget=target as TroopEntity | BuildingEntity;
-            m.strikeKind=tKind;
-            m.atkCooldown=MONSTER_ATTACK_CYCLE;
+            m.windup = MONSTER_WINDUP[m.type];
+            m.strikeTarget = target as TroopEntity | BuildingEntity;
+            m.strikeKind = tKind;
+            m.atkCooldown = MONSTER_ATTACK_CYCLE;
           }
         }
       } else {
@@ -6572,7 +7017,32 @@ export class RealmEngine {
       hit.remaining-=dt;
       if(hit.remaining<=0){mesh.rotation.x=0;mesh.rotation.z=0;this.impactReactions.delete(mesh);}
     };
-    for(const tr of this.troops){tr.hpEl.classList.toggle('combat-hit',this.impactReactions.has(tr.mesh));react(tr.mesh,1);this.updateCombatHP(tr.hpEl,tr.hp,tr.maxHp,tr.x,tr.type==='thakuri'?1.85:1.35,tr.z,!inKingdom&&tr.mesh.visible&&(tr.hp<tr.maxHp||tr.selected));}
+    for (const tr of this.troops) {
+      if (tr.hitFlash > 0) {
+        tr.hitFlash = Math.max(0, tr.hitFlash - dt);
+        if (tr.flashMesh) {
+          tr.flashMesh.visible = !inKingdom && tr.mesh.visible && tr.hitFlash > 0;
+          const tFlash = tr.hitFlash / TROOP_HIT_FLASH_SECONDS;
+          (tr.flashMesh.material as THREE.MeshBasicMaterial).opacity = tFlash * 0.62;
+          if (tr.hitFlash <= 0) tr.flashMesh.visible = false;
+        }
+      } else if (tr.flashMesh && tr.flashMesh.visible) {
+        tr.flashMesh.visible = false;
+      }
+      tr.hpEl.classList.toggle('combat-hit', this.impactReactions.has(tr.mesh));
+      react(tr.mesh, 1);
+      const hpColor = getTroopHpBarColor(tr.hp / Math.max(1, tr.maxHp));
+      this.updateCombatHP(
+        tr.hpEl,
+        tr.hp,
+        tr.maxHp,
+        tr.x,
+        tr.type === 'thakuri' ? 1.85 : 1.35,
+        tr.z,
+        !inKingdom && tr.mesh.visible && (tr.hp < tr.maxHp || tr.selected || tr.hitFlash > 0),
+        hpColor,
+      );
+    }
     for(const m of this.monsters){
       m.hpEl.classList.toggle('combat-hit',this.impactReactions.has(m.mesh));
       react(m.mesh,m.type==='dragon'?.75:1);
@@ -6583,12 +7053,40 @@ export class RealmEngine {
       const hit=this.impactReactions.get(b.mesh);
       if(hit){b.mesh.position.x=b.x;b.mesh.position.z=b.z;react(b.mesh,.18);}
     }
-    for(let i=this.fallenVisuals.length-1;i>=0;i--){
-      const f=this.fallenVisuals[i];f.age+=dt;const t=Math.min(1,f.age/.55);
-      f.mesh.rotation.x=f.startXRot+Math.PI*.48*t;
-      f.mesh.rotation.z=f.startZRot+.25*t;
-      f.mesh.position.y=f.startY*(1-t)-.2*t;
-      if(t>=1){this.fxGroup.remove(f.mesh);this.fallenVisuals.splice(i,1);}
+    for (let i = this.fallenVisuals.length - 1; i >= 0; i--) {
+      const f = this.fallenVisuals[i];
+      f.age += dt;
+      const t = Math.min(1, f.age / Math.max(0.1, f.duration));
+      if (f.isMonster) {
+        const ease = t * t;
+        f.mesh.rotation.x = f.startXRot + Math.PI * 0.44 * ease;
+        f.mesh.rotation.z = f.startZRot + 0.34 * ease;
+        f.mesh.position.y = f.startY * (1 - ease) - 0.55 * ease * (f.scale ?? 1);
+        const s0 = f.startScale ?? 1;
+        const shrink = Math.max(0.55, 1 - 0.42 * ease);
+        f.mesh.scale.setScalar(s0 * shrink);
+        if (t < 0.72 && !inKingdom) {
+          f.wispTimer = (f.wispTimer ?? 0) - dt;
+          if (f.wispTimer <= 0) {
+            f.wispTimer = 0.16;
+            this.worldEffects.dustWisp(
+              f.x ?? f.mesh.position.x,
+              Math.max(0.2, f.mesh.position.y + 0.25),
+              f.z ?? f.mesh.position.z,
+              f.scale ?? 1,
+              Math.random() > 0.45,
+            );
+          }
+        }
+      } else {
+        f.mesh.rotation.x = f.startXRot + Math.PI * 0.48 * t;
+        f.mesh.rotation.z = f.startZRot + 0.25 * t;
+        f.mesh.position.y = f.startY * (1 - t) - 0.2 * t;
+      }
+      if (t >= 1) {
+        this.fxGroup.remove(f.mesh);
+        this.fallenVisuals.splice(i, 1);
+      }
     }
     for(const [id,h] of this.landmarkHitLabels){
       h.remaining-=dt;const d=this.worldLandmarkDefs.find(v=>v.id===id),st=this.worldLandmarkStates[id];
@@ -6596,7 +7094,9 @@ export class RealmEngine {
       this.updateCombatHP(h.el,st.hp,st.maxHp,d.tx+.5,d.tier==='congress'?9.5:4.5,d.ty+.5,!inKingdom,st.owner==='player'?'#55d69a':d.colorHex);
     }
 
-    // 8. Bounded GPU-instanced sparks and reward pulses in separate coordinate spaces.
+    // 8. Bounded GPU-instanced sparks, pulses, and camera-facing dust/smoke plumes.
+    this.worldEffects.setCameraQuaternion(this.camera.quaternion);
+    this.kingdomEffects.setCameraQuaternion(this.camera.quaternion);
     this.worldEffects.update(dt);
     this.kingdomEffects.update(dt);
 
@@ -6644,6 +7144,7 @@ export class RealmEngine {
     this.monsterWarningGeometry.dispose();
     this.monsterWarningMaterial.dispose();
     this.troops.forEach((t) => {
+      this.clearTroopHitFlash(t);
       this.clearRouteLine(t);
       t.hpEl.remove();
     });

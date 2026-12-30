@@ -560,16 +560,18 @@ export class ModelLibrary {
       stairFront2.position.set(0, 0.145, 1.32);
       g.add(step1, step2, stairFront, stairFront2);
 
-      // 3. Ivory curtain walls enclosing the courtyard & upper terracotta gallery peek
-      const wallF = new THREE.Mesh(new THREE.BoxGeometry(2.06, 0.92, 0.24), ivoryMat);
-      wallF.position.set(0, 0.78, 0.96);
+      // 3. Ivory curtain walls enclosing the courtyard (front wall split cleanly around gate passage) & upper terracotta gallery peek
+      const wallFL = new THREE.Mesh(new THREE.BoxGeometry(0.71, 0.92, 0.24), ivoryMat);
+      wallFL.position.set(-0.675, 0.78, 0.96);
+      const wallFR = new THREE.Mesh(new THREE.BoxGeometry(0.71, 0.92, 0.24), ivoryMat);
+      wallFR.position.set(0.675, 0.78, 0.96);
       const wallB = new THREE.Mesh(new THREE.BoxGeometry(2.06, 1.15, 0.24), ivoryMat);
       wallB.position.set(0, 0.9, -0.96);
       const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.06, 2.02), ivoryMat);
       wallL.position.set(-0.98, 0.85, 0);
       const wallR = wallL.clone();
       wallR.position.x = 0.98;
-      g.add(wallF, wallB, wallL, wallR);
+      g.add(wallFL, wallFR, wallB, wallL, wallR);
 
       // Warm terracotta inner wall visible behind front battlements
       const galleryWall = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.68, 1.48), warmTerra);
@@ -596,9 +598,13 @@ export class ModelLibrary {
       lowerGalleryRoof.position.set(0, 1.49, 0.04);
       g.add(lowerGalleryRoof);
 
-      // 4. Ornate Front Gatehouse (Arched wooden double door, crown crest, buttresses & twin banners)
-      const gateOuter = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.88, 0.32), ivoryMat);
-      gateOuter.position.set(0, 0.78, 1.04);
+      // 4. Ornate Front Gatehouse (True hollow arched passage, hinged double doors, crown crest, buttresses & twin banners)
+      const gateLintel = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.24, 0.32), ivoryMat);
+      gateLintel.position.set(0, 1.10, 1.04);
+      const gateLeftPier = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.68, 0.32), ivoryMat);
+      gateLeftPier.position.set(-0.41, 0.68, 1.04);
+      const gateRightPier = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.68, 0.32), ivoryMat);
+      gateRightPier.position.set(0.41, 0.68, 1.04);
       const gateGoldTop = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.14, 0.36), goldTrim);
       gateGoldTop.position.set(0, 1.24, 1.05);
       // Crenellated gold-trimmed crown crest above gatehouse
@@ -613,24 +619,53 @@ export class ModelLibrary {
       crestMid.scale.set(1.05, 1, 0.52);
       const crestPlaque = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.08), stepGrey);
       crestPlaque.position.set(0, 1.06, 1.22);
-      g.add(gateOuter, gateGoldTop, crestMid, crestPlaque);
+      g.add(gateLintel, gateLeftPier, gateRightPier, gateGoldTop, crestMid, crestPlaque);
 
-      // Arched grey stone door surround & recessed vertical-plank double wooden doors
-      const archFrame = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.12, 12, 1, false, 0, Math.PI), plinthDark);
+      // Arched grey stone door surround, deep shaded interior passage & articulated hinged double wooden doors
+      const archFrame = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.14, 14, 1, false, 0, Math.PI), plinthDark);
       archFrame.rotation.z = Math.PI / 2;
       archFrame.rotation.y = Math.PI / 2;
-      archFrame.position.set(0, 0.76, 1.18);
-      const doorBase = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.56, 0.1), doorWood);
-      doorBase.position.set(0, 0.54, 1.18);
-      const doorArch = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.1, 12, 1, false, 0, Math.PI), doorWood);
-      doorArch.rotation.z = Math.PI / 2;
-      doorArch.rotation.y = Math.PI / 2;
-      doorArch.position.set(0, 0.76, 1.18);
-      const doorSplit = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.64, 0.12), doorSlit);
-      doorSplit.position.set(0, 0.62, 1.19);
-      const doorBar = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.035, 0.12), doorSlit);
-      doorBar.position.set(0, 0.52, 1.19);
-      g.add(archFrame, doorBase, doorArch, doorSplit, doorBar);
+      archFrame.position.set(0, 0.78, 1.18);
+      const interiorMat = new THREE.MeshStandardMaterial({ color: 0x120d0c, roughness: 0.96, metalness: 0.02 });
+      const gateInteriorBack = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.78, 0.08), interiorMat);
+      gateInteriorBack.position.set(0, 0.62, 0.72);
+      const gateInteriorLeft = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.78, 0.52), interiorMat);
+      gateInteriorLeft.position.set(-0.29, 0.62, 0.96);
+      const gateInteriorRight = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.78, 0.52), interiorMat);
+      gateInteriorRight.position.set(0.29, 0.62, 0.96);
+      const gateThresholdFloor = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.05, 0.74), plinthDark);
+      gateThresholdFloor.position.set(0, 0.24, 1.00);
+      const gateLanternGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.045, 0.1),
+        new THREE.MeshBasicMaterial({ color: 0xf5b858 }),
+      );
+      gateLanternGlow.position.set(0, 0.93, 0.94);
+      g.add(archFrame, gateInteriorBack, gateInteriorLeft, gateInteriorRight, gateThresholdFloor, gateLanternGlow);
+
+      const ironMat = this.stdMat('citDoorIron', { color: 0x3b3532, roughness: 0.48, metalness: 0.65 });
+      const buildDoorLeaf = (side: -1 | 1): THREE.Group => {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.265, 0.54, 1.20);
+        const dir = -side; // left (-1) extends +X; right (+1) extends -X
+        const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.56, 0.055), doorWood);
+        leaf.position.set(dir * 0.13, 0, 0);
+        const topPanel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.05), doorWood);
+        topPanel.position.set(dir * 0.12, 0.34, 0);
+        const strapHi = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.032, 0.068), ironMat);
+        strapHi.position.set(dir * 0.125, 0.12, 0);
+        const strapLo = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.032, 0.068), ironMat);
+        strapLo.position.set(dir * 0.125, -0.14, 0);
+        const seamEdge = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.62, 0.065), doorSlit);
+        seamEdge.position.set(dir * 0.255, 0.04, 0);
+        const ringHandle = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 6, 12), goldTrim);
+        ringHandle.position.set(dir * 0.21, -0.01, 0.042);
+        pivot.add(leaf, topPanel, strapHi, strapLo, seamEdge, ringHandle);
+        return pivot;
+      };
+      const leftDoorPivot = buildDoorLeaf(-1);
+      const rightDoorPivot = buildDoorLeaf(1);
+      g.add(leftDoorPivot, rightDoorPivot);
+      g.userData.gateDoors = { leftPivot: leftDoorPivot, rightPivot: rightDoorPivot, openness: 0 };
 
       // Twin flanking stepped stone & gold gatehouse buttresses
       for (const sx of [-0.46, 0.46]) {

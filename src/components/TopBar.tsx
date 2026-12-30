@@ -1,13 +1,21 @@
+import { useEffect, useState } from 'react';
 import { RoyalCrest, RoyalEmblem } from './RoyalCrest';
 import {
+  Clock,
+  CornerDownLeft,
   Crown,
+  HeartPulse,
   LogOut,
+  Navigation,
+  Pickaxe,
   Plus,
+  Swords,
   Tag,
 } from 'lucide-react';
 import { sfx } from '../game/audio';
 import { fmtCompact } from '../game/dashboardSystems';
 import { RealmEngine } from '../game/engine';
+import { formatCompactDuration } from '../game/pacing';
 import { GameSnapshot, ResourceKey } from '../game/types';
 import { FantasyIcon } from './FantasyIcon';
 import { BuildingModalId } from './KingdomPanel';
@@ -49,6 +57,13 @@ function fmtRate(v?: number): string {
   return `+${v.toFixed(1)}/s`;
 }
 
+function formatClock24(date: Date): string {
+  const hh = date.getHours().toString().padStart(2, '0');
+  const mm = date.getMinutes().toString().padStart(2, '0');
+  const ss = date.getSeconds().toString().padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
 /**
  * League of Kingdoms mainland HUD layout:
  * - Top-Left: King Profile plaque + VIP tier badge (contains Audio On/Off & Settings inside Profile).
@@ -72,6 +87,13 @@ export function TopBar({
   onSignOff,
 }: TopBarProps) {
   const inKingdom = snap.viewMode === 'kingdom';
+  const [showAllMissions, setShowAllMissions] = useState(false);
+  const [clockText, setClockText] = useState(() => formatClock24(new Date()));
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockText(formatClock24(new Date())), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   return (
     <header
@@ -90,7 +112,7 @@ export function TopBar({
             type="button"
             onClick={() => { sfx.init(); onOpenProfile('profile'); }}
             className="royal-hud-profile relative hud-surface rounded-lg pl-1 pr-1.5 py-0.5 flex items-center gap-1.5 hover:border-[#ffe49c] cursor-pointer transition-colors shrink-0"
-            title="Open Ruler Profile, Quests, Inventory & Reports"
+            title="Open Ruler Profile & VIP"
             aria-label="Open Ruler Profile"
           >
             <RoyalCrest emblem={rulerEmblem} size={38}/>
@@ -118,13 +140,130 @@ export function TopBar({
             <Crown className="w-3 h-3" />
             <span>VIP {vipLevel}</span>
           </button>
+
+          {/* Live 24-hour local clock beside VIP */}
+          <div
+            className="hud-surface rounded-lg px-1.5 py-1.5 border border-[#d6a244]/65 flex items-center gap-1 whitespace-nowrap shrink-0 shadow-[0_4px_12px_rgba(0,0,0,0.4)]"
+            title="Live Local Time (24-Hour)"
+            aria-label={`Current local time ${clockText}`}
+          >
+            <Clock className="w-2.5 h-2.5 text-[#f7d272] shrink-0" />
+            <span className="font-mono-num text-[9.5px] font-bold text-[#ffe49c] tracking-tight tabular-nums">
+              {clockText}
+            </span>
+          </div>
+
+          {/* Left-side alert & mission stack below Profile (Wounded Hospital chip + Live Missions) */}
+          {(snap.kingdom.woundedTotal > 0 || snap.activeMissions.length > 0) && (
+            <div className="fixed left-[max(8px,env(safe-area-inset-left))] top-[calc(max(6px,env(safe-area-inset-top))+48px)] z-20 flex flex-col items-start gap-1 pointer-events-auto max-w-[178px]">
+              {snap.kingdom.woundedTotal > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sfx.init();
+                    engine.focusKingdomLandmark('hospital');
+                  }}
+                  title={`${snap.kingdom.woundedTotal} injured troops awaiting healing — Click to open Royal Hospital`}
+                  aria-label={`Open Royal Hospital for ${snap.kingdom.woundedTotal} wounded troops`}
+                  className="hud-surface rounded-lg px-1.5 py-1 border border-red-400/80 bg-[#2a0c0e]/92 hover:bg-[#3f1114] flex items-center gap-1.5 cursor-pointer transition-all w-full text-left shadow-[0_4px_12px_rgba(127,29,29,0.45)]"
+                >
+                  <span className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 border border-red-300/45 bg-red-500/25">
+                    <HeartPulse className="w-3.5 h-3.5 text-red-300 animate-pulse" />
+                  </span>
+                  <div className="flex flex-col leading-tight min-w-0 flex-1">
+                    <span className="font-display text-[9.5px] font-bold text-red-200 truncate">
+                      Wounded: {snap.kingdom.woundedTotal}
+                    </span>
+                    <span className="font-mono-num text-[8.5px] text-amber-200/90 whitespace-nowrap">
+                      Tap to Heal · Hospital
+                    </span>
+                  </div>
+                </button>
+              )}
+              {(showAllMissions ? snap.activeMissions : snap.activeMissions.slice(0, 4)).map((m) => {
+                const isAttack = m.kind === 'attack';
+                const isGather = m.kind === 'gather';
+                const isReturn = m.kind === 'return';
+                const accent = isAttack
+                  ? 'border-red-400/60 text-red-200'
+                  : isGather
+                    ? 'border-emerald-400/60 text-emerald-200'
+                    : isReturn
+                      ? 'border-amber-400/60 text-amber-200'
+                      : 'border-sky-400/60 text-sky-200';
+                const barColor = isAttack ? '#ef4444' : isGather ? '#10b981' : isReturn ? '#fbbf24' : '#38bdf8';
+                const isActiveAtTarget = m.phase === 'fighting' || m.phase === 'mining';
+                const primaryTime = isActiveAtTarget && m.finishSec !== undefined
+                  ? `${m.phase === 'mining' ? 'Mine' : 'Battle'} ${formatCompactDuration(m.finishSec)}`
+                  : `ETA ${formatCompactDuration(m.etaSec)}`;
+                return (
+                  <button
+                    key={m.squadId}
+                    type="button"
+                    onClick={() => { sfx.init(); engine.focusSquad(m.squadId); }}
+                    title={`${m.targetName}${m.targetLevel ? ` Lv.${m.targetLevel}` : ''} · ${m.units} troops · ${m.km.toFixed(1)} km · ${primaryTime}${m.finishSec !== undefined && !isActiveAtTarget ? ` · Limit ${formatCompactDuration(m.finishSec)}` : ''}`}
+                    className={`hud-surface rounded-lg px-1.5 py-1 border ${accent} flex items-center gap-1.5 hover:brightness-115 cursor-pointer transition-all w-full text-left`}
+                  >
+                    <span
+                      className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 border border-white/15"
+                      style={{ backgroundColor: `${barColor}28` }}
+                    >
+                      {isAttack ? (
+                        <Swords className="w-3.5 h-3.5 text-red-300" />
+                      ) : isGather ? (
+                        <Pickaxe className="w-3.5 h-3.5 text-emerald-300" />
+                      ) : isReturn ? (
+                        <CornerDownLeft className="w-3.5 h-3.5 text-amber-300" />
+                      ) : (
+                        <Navigation className="w-3.5 h-3.5 text-sky-300" />
+                      )}
+                    </span>
+                    <div className="flex flex-col leading-tight min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1 font-mono-num text-[9.5px] font-bold">
+                        <span className="truncate text-[#ffe49c]">
+                          {isAttack ? 'Atk' : isGather ? 'Mine' : isReturn ? 'Home' : 'Move'}
+                          {m.targetLevel ? ` L${m.targetLevel}` : ''}
+                        </span>
+                        <span className="text-[#f7ebd1] shrink-0">{m.km.toFixed(1)}km</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1 font-mono-num text-[8.5px] text-slate-300">
+                        <span className="whitespace-nowrap">{primaryTime}</span>
+                        {!isActiveAtTarget && m.finishSec !== undefined && (
+                          <span className="text-amber-300/90 whitespace-nowrap">
+                            ~{formatCompactDuration(m.finishSec)}
+                          </span>
+                        )}
+                      </div>
+                      {m.remainingPct !== undefined && (
+                        <div className="w-full h-1 rounded bg-[#0a0f18] overflow-hidden mt-0.5">
+                          <div
+                            className="h-full transition-all duration-300"
+                            style={{ width: `${m.remainingPct}%`, backgroundColor: barColor }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+              {snap.activeMissions.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllMissions((v) => !v)}
+                  className="hud-surface rounded-md px-2 py-0.5 font-mono-num text-[8.5px] font-bold text-[#ffe49c] border border-[#d6a244]/40 cursor-pointer"
+                >
+                  {showAllMissions ? 'Show Less' : `+${snap.activeMissions.length - 4} more`}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Top-Right: Fixed Horizontal Resources Ribbon (Food, Wood, Stone, Gold, Crystal + '+') */}
         <div className="ml-auto flex items-center gap-1 pointer-events-auto min-w-0">
           <div
             aria-label="Kingdom Resources"
-            className="hud-surface rounded-lg px-1 py-0.5 flex items-center gap-1 overflow-x-auto dock-scroll max-w-[calc(100vw-200px)] sm:max-w-none"
+            className="hud-surface rounded-lg px-1 py-0.5 flex items-center gap-1 overflow-x-auto dock-scroll max-w-[calc(100vw-256px)] sm:max-w-none"
           >
             {RESOURCE_SLOTS.map(({ key, label, colorClass, targetModal }) => {
               const rate = fmtRate(snap.rates[key]);

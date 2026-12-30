@@ -13,7 +13,7 @@ test('landmark HP and ownership cannot change before contact or after an ally ca
  const a=createAttack('magar',{kind:'landmark',id:'C1'});let hp=22,owner='neutral',events=0;
  const step=(dt:number)=>{const frame=advanceAttack(a,dt);if(frame.impact&&canCommitAttack(hp>0,owner!=='player',3.4,3.8)){hp-=22;events++;if(hp<=0)owner='player';}};
  step(.1);assert.equal(hp,22);step(.3);assert.equal(hp,0);assert.equal(owner,'player');step(.4);assert.equal(events,1);
- const b=createAttack('limbu',{kind:'landmark',id:'C1'});assert.equal(advanceAttack(b,.5).impact,true);assert.equal(canCommitAttack(true,owner!=='player',3.4,6.3),false);
+ const b=createAttack('limbu',{kind:'landmark',id:'C1'});assert.equal(advanceAttack(b,.5).impact,true);assert.equal(canCommitAttack(true,owner!=='player',3.4,4.6),false);
 });
 test('commit range and removal are checked again at release',()=>{
  assert.equal(canCommitAttack(true,true,1.5,1.6),true);

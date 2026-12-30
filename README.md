@@ -83,3 +83,36 @@ the existing landmark IDs and the art integrity test checks distinct images and 
 100 KB decoded size budget. The Court button inside the kingdom opens the existing
 building functions, compass, timers and quests dashboard. All gameplay mutations
 continue to go through the existing engine and dashboard handlers.
+
+
+---
+
+## Permanent Conflict-Free Android APK Auto-Updates (GitHub Actions)
+
+To prevent Android `"App not installed as package conflicts with an existing package"` errors permanently, GitHub Actions must sign every release APK with the **same permanent release keystore** and increment `versionCode` automatically (`github.run_number`).
+
+### One-Time Keystore Setup
+1. Generate a permanent keystore on your computer (keep a safe backup!):
+   ```bash
+   keytool -genkeypair -v -keystore emfrw2-release.keystore -alias emfrw2 -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. Base64-encode the keystore:
+   - Linux/macOS: `base64 -w 0 emfrw2-release.keystore`
+   - Windows PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("emfrw2-release.keystore"))`
+3. Add these **4 repository secrets** in **GitHub → Settings → Secrets and variables → Actions**:
+   - `ANDROID_KEYSTORE_BASE64`: The base64 string from Step 2.
+   - `ANDROID_KEYSTORE_PASSWORD`: Your keystore password.
+   - `ANDROID_KEY_ALIAS`: `emfrw2`
+   - `ANDROID_KEY_PASSWORD`: Your key password.
+4. **One-time switch**: Back up your kingdom in **Profile → Backup Now**, uninstall the old randomly-signed debug APK **once**, and install the new signed `EMFRW2-release.apk`. Every future push to GitHub will download inside the app and update in place cleanly with all data preserved.
+
+---
+
+## Royal Admin Control Panel Setup (Firebase Auth)
+
+The Admin Control Panel uses real **Firebase Authentication (Email/Password)** verified against Firestore `/admins/{uid}` rules — no admin passwords are ever hardcoded in client code.
+
+1. Open **Firebase Console → Authentication → Sign-in method** and enable **Email/Password**.
+2. Create your admin user account under **Authentication → Users** (using `dinkardangur@gmail.com` or any email + strong password).
+3. If using a different email than `dinkardangur@gmail.com`, add a document in Firestore at `/admins/<YOUR_ADMIN_UID>` with fields `{ uid: "<YOUR_ADMIN_UID>", role: "superadmin", label: "Owner", createdAt: <Timestamp>, updatedAt: <Timestamp> }`.
+4. Open the **Admin Portal** link on the sign-in screen (or **Admin** button inside **Profile**) and log in with your email and password to manage **Players & Bans**, **Alliances**, **Events & Tasks**, and **Announcements & Gift Mail**.

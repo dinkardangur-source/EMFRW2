@@ -1,5 +1,6 @@
 // Permanent GitHub Release auto-update checker bound to https://github.com/dinkardangur-source/EMFRW2
 // Developed by Dinkar
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const viteEnv: Record<string, string | undefined> =
   ((import.meta as unknown as { env?: Record<string, string | undefined> }).env) ?? {};
@@ -137,7 +138,24 @@ export function formatBytesMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function triggerApkDownload(url: string, fileName = 'EMFRW2-debug.apk'): void {
+interface ApkUpdaterPlugin {
+  canInstallPackages(): Promise<{ allowed: boolean }>;
+  openInstallPermissionSettings(): Promise<void>;
+  downloadAndInstall(opts: { url: string }): Promise<{ started?: boolean; needsPermission?: boolean }>;
+  addListener(
+    eventName: 'downloadProgress',
+    cb: (data: { percent: number; receivedBytes: number; totalBytes: number }) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+}
+
+const ApkUpdater = registerPlugin<ApkUpdaterPlugin>('ApkUpdater');
+
+export interface NativeUpdateOutcome {
+  mode: 'native_started' | 'needs_permission' | 'browser_download';
+  error?: string;
+}
+
+export function triggerApkDownload(url: string, fileName = 'EMFRW2-release.apk'): void {
   if (!isSafeGithubUrl(url)) return;
   try {
     const a = document.createElement('a');
@@ -151,6 +169,62 @@ export function triggerApkDownload(url: string, fileName = 'EMFRW2-debug.apk'): 
   } catch {
     window.location.assign(url);
   }
+}
+
+/**
+ * On native Android APKs built with the permanent signing key, downloads the APK inside
+ * the app with progress callbacks and launches Android's in-place installer without uninstalling.
+ */
+export async function downloadAndInstallApk(
+  url: string,
+  fileName = 'EMFRW2-release.apk',
+  onProgress?: (percent: number) => void,
+): Promise<NativeUpdateOutcome> {
+  if (!isSafeGithubUrl(url)) {
+    return { mode: 'browser_download', error: 'Blocked unsafe update URL.' };
+  }
+  if (!Capacitor.isNativePlatform()) {
+    triggerApkDownload(url, fileName);
+    return { mode: 'browser_download' };
+  }
+  let listenerHandle: { remove: () => Promise<void> } | null = null;
+  try {
+    const perm = await ApkUpdater.canInstallPackages();
+    if (!perm.allowed) {
+      await ApkUpdater.openInstallPermissionSettings();
+      return { mode: 'needs_permission' };
+    }
+    if (onProgress) {
+      listenerHandle = await ApkUpdater.addListener('downloadProgress', (ev) => {
+        if (typeof ev.percent === 'number') onProgress(ev.percent);
+      });
+    }
+    const res = await ApkUpdater.downloadAndInstall({ url });
+    if (res.needsPermission) {
+      await ApkUpdater.openInstallPermissionSettings();
+      return { mode: 'needs_permission' };
+    }
+    return { mode: 'native_started' };
+  } catch (err) {
+    // Fallback cleanly to browser download if running an older pre-plugin APK build.
+    triggerApkDownload(url, fileName);
+    return {
+      mode: 'browser_download',
+      error: err instanceof Error ? err.message : undefined,
+    };
+  } finally {
+    if (listenerHandle) {
+      void listenerHandle.remove().catch(() => {});
+    }
+  }
+}
+
+export function pickPreferredApkAsset(
+  assets: Array<{ name?: string; size?: number; browser_download_url?: string }>,
+): { name?: string; size?: number; browser_download_url?: string } | null {
+  const apks = assets.filter((a) => (a.name || '').toLowerCase().endsWith('.apk'));
+  if (!apks.length) return null;
+  return apks.find((a) => (a.name || '').toLowerCase().includes('release')) || apks[0];
 }
 
 async function checkRawVersionManifest(
@@ -167,15 +241,17 @@ async function checkRawVersionManifest(
       tag?: string;
       notes?: string;
       builtAt?: string;
+      apkFile?: string;
       apkUrl?: string;
       releaseUrl?: string;
     };
     const version = (data.version || data.tag || '').trim().replace(/^v/i, '');
     if (!version) return null;
     const tagName = (data.tag || `v${version}`).trim();
+    const apkFile = (data.apkFile || 'EMFRW2-release.apk').trim();
     const safeApk = isSafeGithubUrl(data.apkUrl, slug)
       ? data.apkUrl
-      : `https://github.com/${slug}/releases/download/${encodeURIComponent(tagName)}/EMFRW2-debug.apk`;
+      : `https://github.com/${slug}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(apkFile)}`;
     const safeHtml = isSafeGithubUrl(data.releaseUrl, slug)
       ? data.releaseUrl
       : `https://github.com/${slug}/releases/tag/${encodeURIComponent(tagName)}`;
@@ -239,7 +315,7 @@ export async function checkLatestGithubRelease(
     const tagName = (data.tag_name || '').trim();
     const version = tagName.replace(/^v/i, '') || currentVersion;
     const assets = Array.isArray(data.assets) ? data.assets : [];
-    const apkAsset = assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk')) || null;
+    const apkAsset = pickPreferredApkAsset(assets);
     const safeApk = isSafeGithubUrl(apkAsset?.browser_download_url, slug)
       ? apkAsset!.browser_download_url!
       : null;
