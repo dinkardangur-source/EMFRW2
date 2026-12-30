@@ -8,7 +8,8 @@ import { ThakuriAnimState, ThakuriRigRefs, updateThakuriRigPose } from './thakur
 import { createSafeWebGLRenderer, disposeSafeWebGLRenderer } from './webglSupport';
 import { KingdomScene } from './kingdom';
 import { canResolveMonsterStrike, MONSTER_ATTACK_CYCLE, MONSTER_WINDUP, monsterWindupProgress } from './monsterCombat';
-import { MOTION, attackImpactTime, attackProgress as motionProgress, travelPhase, workerPosition } from './motionTiming';
+import { MOTION, travelPhase, workerPosition } from './motionTiming';
+import { createAttack, advanceAttack, canCommitAttack, segmentSphereContact, monsterBodyVolume, HIT_REACTION_SECONDS, hitReaction, type AttackAction, type StrikeTarget, type Point3 } from './combatSync';
 import { MeadowDetail } from './meadowDetail';
 import { RealmEffects } from './realmEffects';
 import { GroundingShadows, type GroundAnchor } from './groundingShadows';
@@ -216,12 +217,10 @@ interface TroopEntity {
   order: TroopOrder;
   selected: boolean;
   atkCooldown: number;
-  swingAnim: number;
   recoilAnim: number;
-  bowDraw: number;
   walkPhase: number;
   minePhase: number;
-  pendingAtk: { timer: number; monsterId: number; kind: 'melee' | 'arrow' | 'charge' } | null;
+  pendingAtk: AttackAction | null;
   routeLine: THREE.Line | null;
   routeColor: number;
   squadId: number | null;
@@ -288,7 +287,8 @@ interface ProjectileEntity {
   vx: number;
   vy: number;
   vz: number;
-  target: MonsterEntity | null;
+  target: StrikeTarget;
+  landmarkContact?: Point3;
   dmg: number;
   gravity: number;
   life: number;
@@ -302,7 +302,7 @@ interface FloatTextEntity {
   age: number;
   life: number;
   view: ViewMode;
-  damageId?: number;
+  damageId?: string | number;
   damageTotal?: number;
   lastDamageAt?: number;
 }
@@ -466,6 +466,10 @@ export class RealmEngine {
   private readonly worldEffects = new RealmEffects();
   private readonly kingdomEffects = new RealmEffects();
   private floatTexts: FloatTextEntity[] = [];
+  private impactReactions=new Map<THREE.Group,{remaining:number;dx:number;dz:number}>();
+  private fallenVisuals:Array<{mesh:THREE.Group;age:number;startY:number;startXRot:number;startZRot:number}>=[];
+  private landmarkHitLabels=new Map<string,{el:HTMLDivElement;remaining:number}>();
+
 
   private lastChunkCX = -999;
   private lastChunkCY = -999;
@@ -1371,7 +1375,7 @@ export class RealmEngine {
       }
       return;
     }
-    this.buildingGroup.remove(b.mesh);
+    this.buildingGroup.remove(b.mesh);this.impactReactions.delete(b.mesh);
     const half = Math.floor(b.size / 2);
     for (let dz = -half; dz <= half; dz++) {
       for (let dx = -half; dx <= half; dx++) {
@@ -1516,7 +1520,9 @@ export class RealmEngine {
 
   private removeMonsterAtIndex(i: number, grantReward = true): void {
     const m = this.monsters[i];
-    this.monsterGroup.remove(m.mesh, m.warningRing);
+    this.monsterGroup.remove(m.mesh,m.warningRing);
+    this.impactReactions.delete(m.mesh);
+    if(grantReward)this.queueFallenVisual(m.mesh);
     m.hpEl.remove();
     if (grantReward) {
       if (m.chunkSpawnKey) this.killedMonsters.add(m.chunkSpawnKey);
@@ -1535,22 +1541,24 @@ export class RealmEngine {
     this.monsters.splice(i, 1);
   }
 
-  private damageMonster(m: MonsterEntity, rawAttack: number, mult = 1): void {
+  private damageMonster(m: MonsterEntity, rawAttack: number, mult = 1, source?:{x:number;z:number}): void {
     if (m.hp <= 0) return;
     const dmg = calculateDamage(rawAttack, m.defense, mult, 3);
+    const before=m.hp;
     m.hp = Math.max(0, m.hp - dmg);
-    m.hitFlash = 0.14;
+    m.hitFlash = HIT_REACTION_SECONDS;
+    this.markImpact(m.mesh,m.x,m.z,source);
     // Coalesce simultaneous squad hits into a single readable damage number.
     const label=this.floatTexts.find(f=>f.damageId===m.id && this.time-(f.lastDamageAt??-2)<.20 && f.age<.34);
     if(label){
-      label.damageTotal=(label.damageTotal??0)+dmg;label.el.textContent=`-${label.damageTotal}`;
+      label.damageTotal=(label.damageTotal??0)+(before-m.hp);label.el.textContent=`-${label.damageTotal}`;
       label.lastDamageAt=this.time;
     } else if(this.viewMode==='world' && Math.hypot(m.x-this.camTarget.x,m.z-this.camTarget.z)<45){
-      const f=this.addFloatText(m.x,MONSTER_TYPES[m.type].scale*.85+.8,m.z,`-${dmg}`,'#ffc6a0');
-      f.damageId=m.id;f.damageTotal=dmg;f.lastDamageAt=this.time;
+      const f=this.addFloatText(m.x,MONSTER_TYPES[m.type].scale*.85+.8,m.z,`-${before-m.hp}`,'#ffc6a0');
+      f.damageId=m.id;f.damageTotal=before-m.hp;f.lastDamageAt=this.time;
       if(mult>=1.1)sfx.cavalryCharge({x:m.x,z:m.z});
       else sfx.swordHit({x:m.x,z:m.z});
-      this.spawnBurst(m.x,.65,m.z,0xe2ac73,4);
+      this.spawnBurst(m.x,monsterBodyVolume(m.type,MONSTER_TYPES[m.type].scale,m.x,m.z).center.y,m.z,0xe2ac73,4);
     }
     if (m.hp <= 0) {
       const idx = this.monsters.indexOf(m);
@@ -1604,9 +1612,7 @@ export class RealmEngine {
       order: { kind: 'idle' },
       selected: false,
       atkCooldown: 0,
-      swingAnim: 0,
       recoilAnim: 0,
-      bowDraw: 0,
       walkPhase: 0,
       minePhase: 0,
       pendingAtk: null,
@@ -1623,48 +1629,86 @@ export class RealmEngine {
     return tr;
   }
 
-  private spawnProjectile(
-    x: number,
-    y: number,
-    z: number,
-    target: MonsterEntity,
-    dmg: number,
-    kind: 'arrow' | 'crystal' | 'arcane',
-    visual = true,
-  ): void {
-    const geo = kind === 'arrow' ? _arrowGeo : _orbGeo;
-    const col = kind === 'arcane' ? 0xc07dff : kind === 'crystal' ? 0x5eeeff : 0xfde047;
-    const mat = new THREE.MeshBasicMaterial({ color: col });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, y, z);
-    mesh.visible=visual;
-    this.fxGroup.add(mesh);
+  private spawnProjectile(x:number,y:number,z:number,target:MonsterEntity,dmg:number,kind:'arrow'|'crystal'|'arcane',visual=true):void {
+    this.launchProjectile({x,y,z},{kind:'monster',id:target.id},dmg,kind,visual);
+  }
 
-    const speed = kind === 'arrow' ? 16 : 14;
-    const tx = target.x;
-    const ty = target.flying ? 2.0 : 0.72;
-    const tz = target.z;
-    const dx = tx - x;
-    const dy = ty - y;
-    const dz = tz - z;
-    const horiz = Math.hypot(dx, dz) || 0.1;
-    const flightTime = horiz / speed;
-    const gravity = kind === 'arrow' ? 9.5 : 0;
-    const vy = (dy + 0.5 * gravity * flightTime * flightTime) / Math.max(0.08, flightTime);
+  private getCombatVolume(target:StrikeTarget,origin?:Point3):{center:Point3;radius:number}|null {
+    if(target.kind==='monster'){
+      const m=this.monsters.find(mm=>mm.id===target.id&&mm.hp>0);
+      if(!m)return null;
+      const bob=m.flying?Math.sin(this.time*4+m.phase)*.35:0;
+      return monsterBodyVolume(m.type,MONSTER_TYPES[m.type].scale,m.x,m.z,bob);
+    }
+    const def=this.worldLandmarkDefs.find(d=>d.id===target.id),st=this.worldLandmarkStates[target.id];
+    if(!def||!st||st.hp<=0||st.owner==='player')return null;
+    const x=def.tx+.5,z=def.ty+.5;
+    const dx=(origin?.x??x)-x,dz=(origin?.z??z)-z,len=Math.hypot(dx,dz)||1;
+    const edge=Math.max(.6,def.footprint*.36);
+    return {center:{x:x+dx/len*edge,y:def.tier==='congress'?2.0:1.25,z:z+dz/len*edge},radius:.48};
+  }
 
+  private launchProjectile(origin:Point3,target:StrikeTarget,dmg:number,kind:'arrow'|'crystal'|'arcane',visual=true):void {
+    const volume=this.getCombatVolume(target,origin);
+    if(!volume)return;
+    const aim=volume.center;
+    const geo=kind==='arrow'?_arrowGeo:_orbGeo,col=kind==='arcane'?0xc07dff:kind==='crystal'?0x5eeeff:0xfde047;
+    const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:col}));
+    mesh.position.set(origin.x,origin.y,origin.z);mesh.visible=visual;this.fxGroup.add(mesh);
+    const speed=kind==='arrow'?16:14,dx=aim.x-origin.x,dz=aim.z-origin.z;
+    const flightTime=Math.max(.08,Math.hypot(dx,dz)/speed),gravity=kind==='arrow'?9.5:0;
     this.projectiles.push({
-      mesh,
-      x,
-      y,
-      z,
-      vx: dx / Math.max(0.08, flightTime),
-      vy,
-      vz: dz / Math.max(0.08, flightTime),
-      target,
-      dmg,
-      gravity,
-      life: 2.5,
+      mesh,x:origin.x,y:origin.y,z:origin.z,vx:dx/flightTime,
+      vy:(aim.y-origin.y+.5*gravity*flightTime*flightTime)/flightTime,vz:dz/flightTime,
+      target,landmarkContact:target.kind==='landmark'?aim:undefined,dmg,gravity,life:Math.max(.5,flightTime+.45),
     });
+  }
+
+  private landmarkReach(id:string,type:TroopType):number {
+    const def=this.worldLandmarkDefs.find(d=>d.id===id);
+    return (def?.tier==='congress'?5.8:3.8)+(type==='limbu'?2.5:0);
+  }
+
+  private startTroopAttack(tr:TroopEntity,target:StrikeTarget):void {
+    if(tr.pendingAtk||tr.atkCooldown>0)return;
+    tr.pendingAtk=createAttack(tr.type,target);
+    tr.atkCooldown=tr.attackSpeed;
+  }
+
+  private resolveTroopImpact(tr:TroopEntity,action:AttackAction,visual:boolean):void {
+    const target=action.target,volume=this.getCombatVolume(target,{x:tr.x,y:.9,z:tr.z});
+    if(!volume)return;
+    let tx=volume.center.x,tz=volume.center.z;
+    if(target.kind==='landmark'){
+      const def=this.worldLandmarkDefs.find(d=>d.id===target.id)!;tx=def.tx+.5;tz=def.ty+.5;
+    }
+    const reach=target.kind==='landmark'?this.landmarkReach(target.id,tr.type):tr.range+.35;
+    if(!canCommitAttack(tr.hp>0,true,Math.hypot(tx-tr.x,tz-tr.z),reach))return;
+    if(tr.type==='limbu'){
+      let origin={x:tr.x,y:.9,z:tr.z};
+      const rig=visual?tr.mesh.userData.limbuRig as LimbuRigRefs|undefined:undefined;
+      if(rig){
+        const bow=rig.nockedArrow.getWorldPosition(new THREE.Vector3());
+        origin={x:bow.x,y:bow.y,z:bow.z};
+      }
+      this.launchProjectile(origin,target,tr.attack,'arrow',visual);
+      if(visual&&this.viewMode==='world'&&this.time-this.lastArrowSfxAt>.10){this.lastArrowSfxAt=this.time;sfx.arrow({x:tr.x,z:tr.z});}
+    }else if(target.kind==='monster'){
+      const m=this.monsters.find(mm=>mm.id===target.id);
+      if(m)this.damageMonster(m,tr.attack,tr.type==='thakuri'?1.15:1,{x:tr.x,z:tr.z});
+    }else this.damageLandmark(target.id,tr.attack);
+  }
+
+  private markImpact(mesh:THREE.Group,x:number,z:number,source?:{x:number;z:number}):void {
+    const dx=x-(source?.x??x),dz=z-(source?.z??z-1),len=Math.hypot(dx,dz)||1;
+    this.impactReactions.set(mesh,{remaining:HIT_REACTION_SECONDS,dx:dx/len,dz:dz/len});
+  }
+
+  private queueFallenVisual(mesh:THREE.Group):void {
+    if(!mesh.visible||this.viewMode!=='world')return;
+    if(this.fallenVisuals.length>=18){const old=this.fallenVisuals.shift();if(old)this.fxGroup.remove(old.mesh);}
+    this.fxGroup.add(mesh);
+    this.fallenVisuals.push({mesh,age:0,startY:mesh.position.y,startXRot:mesh.rotation.x,startZRot:mesh.rotation.z});
   }
 
   private spawnBurst(x: number, y: number, z: number, color: number, count = 8, view: ViewMode = 'world'): void {
@@ -1682,6 +1726,17 @@ export class RealmEngine {
     const item:FloatTextEntity={el,wx,wy,wz,age:0,life:1.05,view};
     this.floatTexts.push(item);
     return item;
+  }
+
+  private updateCombatHP(el:HTMLDivElement,hp:number,maxHp:number,x:number,y:number,z:number,show:boolean,color?:string):void {
+    const scr=show&&Math.hypot(x-this.camTarget.x,z-this.camTarget.z)<44?this.projectToScreen(x,y,z):null;
+    el.style.display=scr?'block':'none';
+    if(!scr)return;
+    el.style.left=`${scr.x}px`;el.style.top=`${scr.y}px`;
+    const bar=el.firstElementChild as HTMLElement;
+    bar.style.width=`${Math.max(0,Math.min(100,hp/Math.max(1,maxHp)*100))}%`;
+    if(color)bar.style.backgroundColor=color;
+    el.dataset.health=`${Math.ceil(hp)} / ${Math.ceil(maxHp)}`;
   }
 
   private projectToScreen(wx: number, wy: number, wz: number): { x: number; y: number } | null {
@@ -2492,6 +2547,7 @@ export class RealmEngine {
     this.spawnBurst(tr.x, 0.35, tr.z, 0xd6b26a, 2);
     this.clearRouteLine(tr);
     this.troopGroup.remove(tr.mesh);
+    this.impactReactions.delete(tr.mesh);
     tr.hpEl.remove();
     const idx = this.troops.indexOf(tr);
     if (idx >= 0) this.troops.splice(idx, 1);
@@ -3741,13 +3797,22 @@ export class RealmEngine {
     const def = this.worldLandmarkDefs.find((l) => l.id === landmarkId);
     const st = this.worldLandmarkStates[landmarkId];
     if (!def || !st || st.owner === 'player') return;
-    const dmg = calculateDamage(rawAtk, def.guardianDef, 1.0, 4);
-    st.hp = Math.max(0, st.hp - dmg);
-    if (Math.random() < 0.35) {
-      this.addFloatText(def.tx + 0.5, 2.3, def.ty + 0.5, `-${dmg}`, def.colorHex);
-      this.spawnBurst(def.tx + 0.5, 1.4, def.ty + 0.5, def.colorNum, 4);
+    const dmg=calculateDamage(rawAtk,def.guardianDef,1.0,4);
+    const applied=Math.min(st.hp,dmg);st.hp=Math.max(0,st.hp-dmg);
+    const key='landmark:'+landmarkId;
+    const old=this.floatTexts.find(f=>f.damageId===key&&f.age<.34);
+    if(old){old.damageTotal=(old.damageTotal??0)+applied;old.el.textContent=`-${old.damageTotal}`;}
+    else {
+      const f=this.addFloatText(def.tx+.5,def.tier==='congress'?4:2.6,def.ty+.5,`-${applied}`,def.colorHex);
+      f.damageId=key;f.damageTotal=applied;
+      this.spawnBurst(def.tx+.5,1.4,def.ty+.5,def.colorNum,5);sfx.landmarkHit({x:def.tx+.5,z:def.ty+.5});
     }
-    sfx.landmarkHit({ x: def.tx + 0.5, z: def.ty + 0.5 });
+    let health=this.landmarkHitLabels.get(landmarkId);
+    if(!health){
+      const el=document.createElement('div');el.className='world-hp landmark-battle-hp';
+      el.innerHTML='<div></div>';this.fxLayer.appendChild(el);health={el,remaining:2};this.landmarkHitLabels.set(landmarkId,health);
+    }
+    health.remaining=2;
     if (st.hp <= 0) {
       st.owner = 'player';
       st.ownerTag = PLAYER_ALLIANCE_TAG;
@@ -5999,31 +6064,18 @@ export class RealmEngine {
       let gatheringNow = false;
       let gatherTargetPos: { x: number; z: number; resType: ResourceKey } | null = null;
       let inFormationStride = false;
-      // Execute synchronized hit or arrow release at peak of attack animation
-      if (tr.pendingAtk) {
-        combatCount++;
-        tr.pendingAtk.timer -= dt;
-        if (tr.pendingAtk.timer <= 0) {
-          const pAtk = tr.pendingAtk;
-          tr.pendingAtk = null;
-          const m = this.monsters.find((mm) => mm.id === pAtk.monsterId);
-          if (m && m.hp > 0) {
-            if (pAtk.kind === 'arrow') {
-              this.spawnProjectile(tr.x, 0.9, tr.z, m, tr.attack, 'arrow',isVisRep);
-              if(isVisRep&&!inKingdom&&this.time-this.lastArrowSfxAt>.10){
-                this.lastArrowSfxAt=this.time;sfx.arrow({x:tr.x,z:tr.z});
-              }
-            } else {
-              const distNow = Math.hypot(m.x - tr.x, m.z - tr.z);
-              if (distNow <= tr.range + 1.45) {
-                this.damageMonster(m, tr.attack, pAtk.kind === 'charge' ? 1.15 : 1.0);
-              }
-            }
-          }
+      // Advance once. The pose and damage below consume the very same contact event.
+      tr.atkCooldown=Math.max(0,tr.atkCooldown-dt);
+      const action=tr.pendingAtk;
+      const attackFrame=action?advanceAttack(action,dt):null;
+      if(action)combatCount++;
+      const locked=!!action&&!attackFrame?.done;
+      if(locked){
+        const aim=this.getCombatVolume(action.target,{x:tr.x,y:.9,z:tr.z});
+        if(aim){
+          tr.mesh.rotation.y=Math.atan2(aim.center.x-tr.x,aim.center.z-tr.z);
         }
-      }
-
-      if (sq && tr.order.kind === 'return' && !sq.advancing) {
+      } else if (sq && tr.order.kind === 'return' && !sq.advancing) {
         const gate = this.getNearestCitadelGate(tr.x, tr.z);
         const gd = Math.hypot(gate.x - tr.x, gate.z - tr.z);
         if (gd <= 1.35) {
@@ -6054,12 +6106,7 @@ export class RealmEngine {
         if (tr.order.kind === 'attack' && tr.type === 'limbu') {
           const m = this.monsters.find((mm) => mm.id === (tr.order as { kind: 'attack'; monsterId: number }).monsterId);
           if (m && Math.hypot(m.x - tr.x, m.z - tr.z) <= tr.range + 0.35) {
-            tr.atkCooldown -= dt;
-            if (tr.atkCooldown <= 0 && !tr.pendingAtk) {
-              tr.bowDraw = MOTION.limbu.duration;
-              tr.pendingAtk = { timer: attackImpactTime('limbu'), monsterId: m.id, kind: 'arrow' };
-              tr.atkCooldown = tr.attackSpeed;
-            }
+            this.startTroopAttack(tr,{kind:'monster',id:m.id});
           }
         }
       } else if (tr.order.kind === 'move') {
@@ -6086,21 +6133,7 @@ export class RealmEngine {
             moving = this.moveWithAvoidance(tr, goalX, goalZ, effSpeed, dt);
           } else {
             tr.mesh.rotation.y = Math.atan2(m.x - tr.x, m.z - tr.z);
-            tr.atkCooldown -= dt;
-            if (tr.atkCooldown <= 0 && !tr.pendingAtk) {
-              if (tr.type === 'limbu') {
-                tr.bowDraw = MOTION.limbu.duration;
-                tr.pendingAtk = { timer: attackImpactTime('limbu'), monsterId: m.id, kind: 'arrow' };
-              } else {
-                tr.swingAnim = MOTION[tr.type].duration;
-                tr.pendingAtk = {
-                  timer: attackImpactTime(tr.type),
-                  monsterId: m.id,
-                  kind: tr.type === 'thakuri' ? 'charge' : 'melee',
-                };
-              }
-              tr.atkCooldown = tr.attackSpeed;
-            }
+            this.startTroopAttack(tr,{kind:'monster',id:m.id});
           }
         }
       } else if (tr.order.kind === 'gather') {
@@ -6147,18 +6180,13 @@ export class RealmEngine {
           const lx = ld.tx + 0.5;
           const lz = ld.ty + 0.5;
           const d = Math.hypot(lx - tr.x, lz - tr.z);
-          const atkRad = ld.tier === 'congress' ? 5.8 : 3.8;
-          if (d > atkRad + (tr.type === 'limbu' ? 2.5 : 0)) {
+          const atkRad=this.landmarkReach(lid,tr.type);
+          if(d>atkRad) {
             moving = this.moveWithAvoidance(tr, lx, lz, effSpeed, dt);
           } else {
             tr.mesh.rotation.y = Math.atan2(lx - tr.x, lz - tr.z);
-            tr.atkCooldown -= dt;
             combatCount++;
-            if (tr.atkCooldown <= 0) {
-              if(tr.type==='limbu')tr.bowDraw=MOTION.limbu.duration;else tr.swingAnim=MOTION[tr.type].duration;
-              this.damageLandmark(lid, tr.attack);
-              tr.atkCooldown = tr.attackSpeed;
-            }
+            this.startTroopAttack(tr,{kind:'landmark',id:lid});
           }
         }
       } else if (tr.order.kind === 'return') {
@@ -6187,21 +6215,7 @@ export class RealmEngine {
             moving = this.moveWithAvoidance(tr, target.x, target.z, effSpeed, dt);
           } else {
             tr.mesh.rotation.y = Math.atan2(target.x - tr.x, target.z - tr.z);
-            tr.atkCooldown -= dt;
-            if (tr.atkCooldown <= 0 && !tr.pendingAtk) {
-              if (tr.type === 'limbu') {
-                tr.bowDraw = MOTION.limbu.duration;
-                tr.pendingAtk = { timer: attackImpactTime('limbu'), monsterId: target.id, kind: 'arrow' };
-              } else {
-                tr.swingAnim = MOTION[tr.type].duration;
-                tr.pendingAtk = {
-                  timer: attackImpactTime(tr.type),
-                  monsterId: target.id,
-                  kind: tr.type === 'thakuri' ? 'charge' : 'melee',
-                };
-              }
-              tr.atkCooldown = tr.attackSpeed;
-            }
+            this.startTroopAttack(tr,{kind:'monster',id:target.id});
           }
         }
       }
@@ -6214,8 +6228,8 @@ export class RealmEngine {
       const strideAngle=inFormationStride&&sq?sq.phase+tr.phase*.10:tr.walkPhase;
       if(gatheringNow)tr.minePhase=(tr.minePhase+dt*.70)%1;
       else tr.minePhase=0;
-      const swingProgress=motionProgress(tr.type,tr.swingAnim);
-      const bowProgress=motionProgress('limbu',tr.bowDraw);
+      const poseProgress=attackFrame?.progress??0;
+      const strikeActive=!!tr.pendingAtk;
 
       if (tr.recoilAnim > 0) tr.recoilAnim = Math.max(0, tr.recoilAnim - dt);
 
@@ -6251,9 +6265,9 @@ export class RealmEngine {
         let attackProgress: number | undefined;
         if (gatheringNow) {
           magarState = 'mine';
-        } else if (tr.swingAnim > 0) {
+        } else if (strikeActive) {
           magarState = 'attack';
-          attackProgress = swingProgress;
+          attackProgress = poseProgress;
         } else if (moving) {
           magarState = 'walk';
         }
@@ -6263,6 +6277,7 @@ export class RealmEngine {
           mineProgress: tr.minePhase,
           enableSlashVfx: true,
           recoil: tr.recoilAnim > 0,
+          contactFrame: attackFrame?.impact,
         });
         if (poseRes.mineImpactTriggered) emitMiningImpact();
       } else if (isVisRep && limbuRig) {
@@ -6270,9 +6285,9 @@ export class RealmEngine {
         let attackProgress: number | undefined;
         if (gatheringNow) {
           limbuState = 'mine';
-        } else if (tr.bowDraw > 0) {
+        } else if (strikeActive) {
           limbuState = 'attack';
-          attackProgress = bowProgress;
+          attackProgress = poseProgress;
         } else if (moving) {
           limbuState = 'walk';
         }
@@ -6282,6 +6297,7 @@ export class RealmEngine {
           mineProgress: tr.minePhase,
           enableArrowVfx: false, // authoritative projectile supplies the arrow trail
           recoil: tr.recoilAnim > 0,
+          contactFrame: attackFrame?.impact,
         });
         if (poseRes.mineImpactTriggered) emitMiningImpact();
       } else if (isVisRep && thakuriRig) {
@@ -6289,9 +6305,9 @@ export class RealmEngine {
         let attackProgress: number | undefined;
         if (gatheringNow) {
           thakuriState = 'mine';
-        } else if (tr.swingAnim > 0) {
+        } else if (strikeActive) {
           thakuriState = 'attack';
-          attackProgress = swingProgress;
+          attackProgress = poseProgress;
         } else if (tr.order.kind === 'capture' && !moving) {
           thakuriState = 'rally';
         } else if (tr.recoilAnim > 0) {
@@ -6310,6 +6326,7 @@ export class RealmEngine {
           mineProgress: tr.minePhase,
           enableSlashVfx: true,
           recoil: tr.recoilAnim > 0,
+          contactFrame: attackFrame?.impact,
         });
         if (poseRes.mineImpactTriggered) emitMiningImpact();
         if (poseRes.hoofDustPulse && !inKingdom) {
@@ -6317,8 +6334,10 @@ export class RealmEngine {
         }
       }
 
-      tr.swingAnim=Math.max(0,tr.swingAnim-dt);
-      tr.bowDraw=Math.max(0,tr.bowDraw-dt);
+      // Set its current world transform before resolving the keyframe (bow origin/weapon pose).
+      tr.mesh.position.set(tr.x,0,tr.z);
+      if(action&&attackFrame?.impact&&tr.pendingAtk===action)this.resolveTroopImpact(tr,action,isVisRep);
+      if(action&&attackFrame?.done&&tr.pendingAtk===action)tr.pendingAtk=null;
       if (moving && isVisRep && !inKingdom) {
         marchCount++;
         marchSumX += tr.x;
@@ -6330,15 +6349,7 @@ export class RealmEngine {
       tr.mesh.visible = isVisRep;
       tr.mesh.position.set(tr.x, 0, tr.z);
 
-      const scr = !inKingdom && isVisRep ? this.projectToScreen(tr.x, tr.type === 'thakuri' ? 1.85 : 1.35, tr.z) : null;
-      if (scr && Math.hypot(tr.x - this.camTarget.x, tr.z - this.camTarget.z) < 42 && (tr.hp < tr.maxHp || tr.selected)) {
-        tr.hpEl.style.display = 'block';
-        tr.hpEl.style.left = `${scr.x}px`;
-        tr.hpEl.style.top = `${scr.y}px`;
-        (tr.hpEl.firstChild as HTMLDivElement).style.width = `${Math.max(0, (tr.hp / tr.maxHp) * 100)}%`;
-      } else {
-        tr.hpEl.style.display = 'none';
-      }
+
     }
 
     // Spatial rhythmic marching footsteps & cavalry hoofbeats + adaptive battle music intensity
@@ -6384,16 +6395,18 @@ export class RealmEngine {
           m.strikeTarget=null; m.strikeKind=null;
           const reach=committedKind==='building'?(committed as BuildingEntity).size*.65+.65:1.15;
           target=committed; tKind=committedKind;
+          m.lungeAnim=.28;
           if (canResolveMonsterStrike(Math.hypot(committed.x-m.x,committed.z-m.z),reach,alive)) {
-            m.lungeAnim=.28;
             sfx.monsterAttack({x:m.x,z:m.z});
             this.spawnBurst(committed.x,.45,committed.z,m.type==='yeti'?0x96dfff:m.type==='dragon'?0xff8b27:0xc9a16c,MONSTER_TYPES[m.type].level>=5?12:5);
             if (tKind === 'troop') {
               const tr = target as TroopEntity;
               const dmg = calculateDamage(m.attack, tr.defense, 1, 2);
+              const applied=Math.min(tr.hp,dmg);
               tr.hp = Math.max(0, tr.hp - dmg);
-              tr.recoilAnim = 0.24;
-              this.addFloatText(tr.x, 1.35, tr.z, `-${dmg}`, '#fca5a5');
+              tr.recoilAnim=HIT_REACTION_SECONDS;
+              this.markImpact(tr.mesh,tr.x,tr.z,{x:m.x,z:m.z});
+              this.addFloatText(tr.x,1.35,tr.z,`-${applied}`,'#fca5a5');
               if (tr.hp <= 0) {
                 this.fallenCount++;
                 // Deterministically route 60% of fallen field troops to the Royal Hospital (up to cap)
@@ -6404,6 +6417,7 @@ export class RealmEngine {
                 this.detachTroopFromSquad(tr);
                 this.clearRouteLine(tr);
                 this.troopGroup.remove(tr.mesh);
+                this.impactReactions.delete(tr.mesh);this.queueFallenVisual(tr.mesh);
                 tr.hpEl.remove();
                 const idx = this.troops.indexOf(tr);
                 if (idx >= 0) this.troops.splice(idx, 1);
@@ -6414,9 +6428,11 @@ export class RealmEngine {
               const b = target as BuildingEntity;
               if (!b.isEnemy && isProtectedBuildingType(b.type)) {
                 b.hp = Math.max(1, b.hp - m.attack);
+                this.markImpact(b.mesh,b.x,b.z,{x:m.x,z:m.z});
                 this.spawnBurst(b.x, 0.9, b.z, 0xf87171, 4);
               } else {
                 b.hp = Math.max(0, b.hp - m.attack);
+                this.markImpact(b.mesh,b.x,b.z,{x:m.x,z:m.z});
                 this.spawnBurst(b.x, 0.9, b.z, 0xf87171, 4);
                 if (b.hp <= 0) {
                   this.cb.onToast(`Your ${b.name} was destroyed.`);
@@ -6474,22 +6490,21 @@ export class RealmEngine {
       const armL = m.mesh.userData.armL as THREE.Group | undefined;
       const armR = m.mesh.userData.armR as THREE.Group | undefined;
 
-      if (m.lungeAnim > 0) m.lungeAnim = Math.max(0, m.lungeAnim - dt);
       if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
 
       if (bodyGroup) {
-        const lungeProg = m.lungeAnim > 0 ? Math.sin((1 - m.lungeAnim / 0.28) * Math.PI) : 0;
+        const lungeProg = m.lungeAnim > 0 ? Math.pow(Math.max(0,m.lungeAnim/.28),.8) : 0;
         bodyGroup.position.z = lungeProg * 0.34;
         bodyGroup.rotation.x = m.hitFlash > 0 ? -0.24 : winding ? -.22*charge : lungeProg * 0.25;
         const breathe=1+Math.sin(this.time*2.7+m.phase)*.025;
         bodyGroup.scale.set(m.type==='slime'&&monsterMoving?1+Math.sin(this.time*5.2+m.phase)*.12:1,breathe*(m.type==='slime'&&monsterMoving?1-Math.sin(this.time*5.2+m.phase)*.12:1),1);
       }
       if (mWeapon) {
-        mWeapon.rotation.x = winding ? -charge*.95 : m.lungeAnim > 0 ? Math.sin((1 - m.lungeAnim / 0.28) * Math.PI) * 1.15 : monsterMoving ? Math.sin(this.time * 6 + m.phase) * 0.2 : 0;
+        mWeapon.rotation.x = winding ? -charge*.95 : m.lungeAnim > 0 ? Math.pow(Math.max(0,m.lungeAnim/.28),.8) * 1.15 : monsterMoving ? Math.sin(this.time * 6 + m.phase) * 0.2 : 0;
       }
       if (armL && armR) {
         const armSwing = winding ? -charge*.85 : m.lungeAnim > 0
-          ? -Math.sin((1 - m.lungeAnim / 0.28) * Math.PI) * 1.1
+          ? -Math.pow(Math.max(0,m.lungeAnim/.28),.8) * 1.1
           : monsterMoving
             ? Math.sin(this.time * 5 + m.phase) * 0.35
             : 0;
@@ -6512,46 +6527,73 @@ export class RealmEngine {
       }
       const dragonTail=m.mesh.userData.tail as THREE.Group | undefined;
       if(dragonTail) dragonTail.rotation.y=Math.sin(this.time*3.1+m.phase)*.20;
-      m.mesh.scale.setScalar(MONSTER_TYPES[m.type].scale * (m.hitFlash > 0 ? 1.14 : 1));
+      m.mesh.scale.setScalar(MONSTER_TYPES[m.type].scale);
+      m.lungeAnim=Math.max(0,m.lungeAnim-dt);
 
-      const dCam = Math.hypot(m.x - this.camTarget.x, m.z - this.camTarget.z);
-      const scr = !inKingdom && dCam < 44 ? this.projectToScreen(m.x, m.flying ? 3.2 : 1.75, m.z) : null;
-      if (scr && (m.hp < m.maxHp || dCam < 22 || winding)) {
-        m.hpEl.dataset.attack = winding ? 'Preparing strike' : '';
-        m.hpEl.classList.toggle('monster-warning',winding);
-        m.hpEl.style.display = 'block';
-        m.hpEl.style.left = `${scr.x}px`;
-        m.hpEl.style.top = `${scr.y}px`;
-        (m.hpEl.firstChild as HTMLDivElement).style.width = `${Math.max(0, (m.hp / m.maxHp) * 100)}%`;
-      } else {
-        m.hpEl.style.display = 'none';
-      }
+      m.hpEl.dataset.attack=winding?'Preparing strike':'';
+      m.hpEl.classList.toggle('monster-warning',winding);
+
     }
 
-    // 7. Ballistic Projectiles (gravity arcs for arrows, linear tracking for crystals/arcane orbs)
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const p = this.projectiles[i];
-      p.life -= dt;
-      if (p.life <= 0 || !p.target || p.target.hp <= 0) {
-        this.fxGroup.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
-        this.projectiles.splice(i, 1);
-        continue;
+    // 7. Projectiles release at their rig marker, then collide in three dimensions.
+    for(let i=this.projectiles.length-1;i>=0;i--){
+      const p=this.projectiles[i];
+      const prev={x:p.x,y:p.y,z:p.z};
+      p.life-=dt;
+      const volume=this.getCombatVolume(p.target,prev);
+      let done=p.life<=0||!volume;
+      if(!done&&volume){
+        const next={x:p.x+p.vx*dt,y:p.y+p.vy*dt-.5*p.gravity*dt*dt,z:p.z+p.vz*dt};
+        const center=p.landmarkContact??volume.center;
+        const contact=segmentSphereContact(prev,next,center,volume.radius);
+        if(contact!==null){
+          p.mesh.position.set(prev.x+(next.x-prev.x)*contact,prev.y+(next.y-prev.y)*contact,prev.z+(next.z-prev.z)*contact);
+          if(p.target.kind==='monster'){
+            const m=this.monsters.find(mm=>mm.id===p.target.id);
+            if(m)this.damageMonster(m,p.dmg,1,prev);
+          }else this.damageLandmark(p.target.id,p.dmg);
+          done=true;
+        }else{
+          p.x=next.x;p.y=next.y;p.z=next.z;p.vy-=p.gravity*dt;
+          p.mesh.position.set(p.x,p.y,p.z);p.mesh.lookAt(p.x+p.vx,p.y+p.vy,p.z+p.vz);
+          if(p.y<=.03)done=true;
+        }
       }
-      p.vy -= p.gravity * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      p.mesh.position.set(p.x, p.y, p.z);
-      p.mesh.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
+      if(done){this.fxGroup.remove(p.mesh);(p.mesh.material as THREE.Material).dispose();this.projectiles.splice(i,1);}
+    }
 
-      const dTarget = Math.hypot(p.target.x - p.x, p.target.z - p.z);
-      if (dTarget < 0.7 || p.y <= 0.05) {
-        if (dTarget < 1.3) this.damageMonster(p.target, p.dmg, 1);
-        this.fxGroup.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
-        this.projectiles.splice(i, 1);
-      }
+    // Contact feedback is applied AFTER every damage path, in the same rendered frame.
+    const react=(mesh:THREE.Group,amount:number)=>{
+      const hit=this.impactReactions.get(mesh);
+      if(!hit)return;
+      const strength=hitReaction(hit.remaining)*amount;
+      mesh.position.x+=hit.dx*strength*.18;mesh.position.z+=hit.dz*strength*.18;
+      mesh.rotation.x=-hit.dz*strength*.21;mesh.rotation.z=hit.dx*strength*.21;
+      hit.remaining-=dt;
+      if(hit.remaining<=0){mesh.rotation.x=0;mesh.rotation.z=0;this.impactReactions.delete(mesh);}
+    };
+    for(const tr of this.troops){tr.hpEl.classList.toggle('combat-hit',this.impactReactions.has(tr.mesh));react(tr.mesh,1);this.updateCombatHP(tr.hpEl,tr.hp,tr.maxHp,tr.x,tr.type==='thakuri'?1.85:1.35,tr.z,!inKingdom&&tr.mesh.visible&&(tr.hp<tr.maxHp||tr.selected));}
+    for(const m of this.monsters){
+      m.hpEl.classList.toggle('combat-hit',this.impactReactions.has(m.mesh));
+      react(m.mesh,m.type==='dragon'?.75:1);
+      const close=Math.hypot(m.x-this.camTarget.x,m.z-this.camTarget.z)<22;
+      this.updateCombatHP(m.hpEl,m.hp,m.maxHp,m.x,m.flying?3.2:1.75,m.z,!inKingdom&&(close||m.hp<m.maxHp||!!m.strikeTarget));
+    }
+    for(const b of this.buildings){
+      const hit=this.impactReactions.get(b.mesh);
+      if(hit){b.mesh.position.x=b.x;b.mesh.position.z=b.z;react(b.mesh,.18);}
+    }
+    for(let i=this.fallenVisuals.length-1;i>=0;i--){
+      const f=this.fallenVisuals[i];f.age+=dt;const t=Math.min(1,f.age/.55);
+      f.mesh.rotation.x=f.startXRot+Math.PI*.48*t;
+      f.mesh.rotation.z=f.startZRot+.25*t;
+      f.mesh.position.y=f.startY*(1-t)-.2*t;
+      if(t>=1){this.fxGroup.remove(f.mesh);this.fallenVisuals.splice(i,1);}
+    }
+    for(const [id,h] of this.landmarkHitLabels){
+      h.remaining-=dt;const d=this.worldLandmarkDefs.find(v=>v.id===id),st=this.worldLandmarkStates[id];
+      if(h.remaining<=0||!d||!st){h.el.remove();this.landmarkHitLabels.delete(id);continue;}
+      this.updateCombatHP(h.el,st.hp,st.maxHp,d.tx+.5,d.tier==='congress'?9.5:4.5,d.ty+.5,!inKingdom,st.owner==='player'?'#55d69a':d.colorHex);
     }
 
     // 8. Bounded GPU-instanced sparks and reward pulses in separate coordinate spaces.
@@ -6606,6 +6648,8 @@ export class RealmEngine {
       t.hpEl.remove();
     });
     this.floatTexts.forEach((f) => f.el.remove());
+    this.landmarkHitLabels.forEach(h=>h.el.remove());this.landmarkHitLabels.clear();
+    this.impactReactions.clear();this.fallenVisuals.length=0;
     this.kingdomLabelEls.forEach((el) => el.remove());
     this.kingdomLabelEls.clear();
 

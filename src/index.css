@@ -249,7 +249,7 @@
 
 .world-hp > div {
   height: 100%;
-  transition: width 0.12s ease;
+  transition: width 0.08s ease-out;
 }
 
 /* Clear level badges and readable committed monster attack warnings. */
@@ -261,6 +261,14 @@
   color: #fff1c8; text-shadow: 0 1px 3px #000, 0 1px 3px #000;
   white-space: nowrap;
 }
+/* Combat bars update on the impact frame, with a momentary explicit HP readout. */
+.world-hp.combat-hit { overflow: visible; border-color:#ffd0a4; box-shadow:0 0 5px #e78a4a; }
+.world-hp.combat-hit > div, .landmark-battle-hp > div { transition:none; }
+.world-hp.combat-hit::after, .landmark-battle-hp::after {
+  content:attr(data-health); position:absolute; top:6px; left:50%; transform:translateX(-50%);
+  color:#ffeddb; white-space:nowrap; font:700 10px/1.2 sans-serif; text-shadow:0 1px 3px #000,0 0 3px #000;
+}
+.landmark-battle-hp { width:86px; overflow:visible; }
 .monster-warning { border-color: #ffb24e; box-shadow: 0 0 6px #ff862c; }
 .monster-warning::before { content: attr(data-attack); color: #ffd09b; }
 .spinner-ring {

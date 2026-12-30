@@ -51,6 +51,7 @@ export interface LimbuPoseOptions {
   mineProgress?: number;
   enableArrowVfx?: boolean;
   recoil?: boolean;
+  contactFrame?: boolean;
 }
 
 export interface LimbuPoseResult {
@@ -891,7 +892,7 @@ export function updateLimbuRigPose(
     torsoRotX -= 0.22;
   }
 
-  const k = dt > 0 ? (isAttack || isMine ? 23 : 15) : 1000;
+  const k = dt > 0 && !opts.contactFrame ? (isAttack || isMine ? 23 : 15) : 100000;
   const safeDt = Math.max(dt, 0.001);
   refs.torsoGroup.position.y = THREE.MathUtils.damp(refs.torsoGroup.position.y, torsoY, k, safeDt);
   refs.torsoGroup.rotation.x = THREE.MathUtils.damp(refs.torsoGroup.rotation.x, torsoRotX, k, safeDt);

@@ -58,6 +58,7 @@ export interface ThakuriPoseOptions {
   mineProgress?: number;
   enableSlashVfx?: boolean;
   recoil?: boolean;
+  contactFrame?: boolean;
 }
 
 export interface ThakuriPoseResult {
@@ -1025,7 +1026,7 @@ export function updateThakuriRigPose(
     riderPitch -= 0.18;
   }
 
-  const k = dt > 0 ? (isAttack || isMine ? 22 : 14) : 1000;
+  const k = dt > 0 && !opts.contactFrame ? (isAttack || isMine ? 22 : 14) : 100000;
   const safeDt = Math.max(dt, 0.001);
 
   refs.horseBodyGroup.position.y = THREE.MathUtils.damp(refs.horseBodyGroup.position.y, bodyY, k, safeDt);

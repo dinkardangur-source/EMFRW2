@@ -50,6 +50,7 @@ export interface MagarPoseUpdateOptions {
   enableSlashVfx?: boolean;
   /** Override recoil tilt when taking a hit. */
   recoil?: boolean;
+  contactFrame?: boolean;
 }
 
 export interface MagarPoseResult {
@@ -1333,7 +1334,7 @@ export function updateMagarRigPose(
   }
 
   // Smooth damping across all articulated joints
-  const k = dt > 0 ? dampSpeed : 1000;
+  const k = dt > 0 && !opts.contactFrame ? dampSpeed : 100000;
   refs.torsoGroup.position.y = THREE.MathUtils.damp(refs.torsoGroup.position.y, torsoY, k, Math.max(dt, 0.001));
   refs.torsoGroup.position.z = THREE.MathUtils.damp(refs.torsoGroup.position.z, torsoZ, k, Math.max(dt, 0.001));
   refs.torsoGroup.rotation.x = THREE.MathUtils.damp(refs.torsoGroup.rotation.x, torsoRotX, k, Math.max(dt, 0.001));
