@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
   createMagarFaceTexture,
   createPatukaWrapTexture,
@@ -368,7 +369,7 @@ export function buildLimbuArcherRig(opts: LimbuRigOptions = {}): LimbuRigRefs {
   // Chest & Charcoal Waistcoat with patterned crimson trim
   const shirtChest = new THREE.Mesh(new THREE.BoxGeometry(0.275, 0.295, 0.185), dauraMat);
   shirtChest.position.y = 0.625;
-  const vestBack = new THREE.Mesh(new THREE.BoxGeometry(0.292, 0.285, 0.095), vestMat);
+  const vestBack = new THREE.Mesh(new RoundedBoxGeometry(.292,.285,.095,1,.014), vestMat);
   vestBack.position.set(0, 0.625, -0.055);
   const vestL = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.282, 0.135), vestMat);
   vestL.position.set(-0.102, 0.625, 0.036);
@@ -463,11 +464,11 @@ export function buildLimbuArcherRig(opts: LimbuRigOptions = {}): LimbuRigRefs {
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.064, 0.075, 10), skinMat);
   neck.position.y = 0.01;
   const headMats = [skinMat, skinMat, hairMat, skinMat, faceMat, hairMat];
-  const headBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.18), headMats);
+  const headBox = new THREE.Mesh(new RoundedBoxGeometry(0.18,0.2,0.18,2,.034), headMats);
   headBox.position.y = 0.125;
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.046, 0.026), skinMat);
+  const nose = new THREE.Mesh(new RoundedBoxGeometry(.026,.046,.026,1,.010), skinMat);
   nose.position.set(0, 0.115, 0.095);
-  const earL = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.056, 0.038), skinMat);
+  const earL = new THREE.Mesh(new RoundedBoxGeometry(.024,.056,.038,1,.011), skinMat);
   earL.position.set(-0.098, 0.125, -0.004);
   const earR = earL.clone();
   earR.position.x = 0.098;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
   createDhaalShieldTexture,
   createDhakaTexture,
@@ -472,7 +473,7 @@ export function buildThakuriCavalryRig(opts: ThakuriRigOptions = {}): ThakuriRig
   mane.position.set(0, 0.25, 0.05);
   mane.rotation.x = 0.58;
 
-  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.26), horseCoat);
+  const skull = new THREE.Mesh(new RoundedBoxGeometry(.18,.18,.26,2,.047), horseCoat);
   skull.position.set(0, 0.42, 0.34);
   skull.rotation.x = 0.26;
   const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.088, 0.22, 10), horseCoat);
@@ -499,6 +500,17 @@ export function buildThakuriCavalryRig(opts: ThakuriRigOptions = {}): ThakuriRig
   const browBrass = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), brassMat);
   browBrass.position.set(0, 0.5, 0.41);
 
+  // Anatomical horse eyes, muzzle nostrils and raised cheek pieces, attached to the animated head.
+  const eyeMat=getOrCreateMat(matCache,'thakuriHorseEye',{color:0x211a15,roughness:.31});
+  for(const side of [-1,1]){
+    const socket=new THREE.Mesh(new THREE.SphereGeometry(.035,9,7),horseCoat);
+    socket.scale.set(.55,.85,1);socket.position.set(side*.083,.447,.405);
+    const eye=new THREE.Mesh(new THREE.SphereGeometry(.019,8,6),eyeMat);
+    eye.position.set(side*.102,.45,.411);eye.scale.set(.55,.86,1);
+    const nostril=new THREE.Mesh(new THREE.SphereGeometry(.013,7,6),eyeMat);
+    nostril.position.set(side*.055,.334,.557);nostril.scale.set(.6,.8,1);
+    horseNeckGroup.add(socket,eye,nostril);
+  }
   horseNeckGroup.add(neck, mane, skull, muzzle, blaze, noseTip, bridleRing, browBrass);
   horseBodyGroup.add(horseNeckGroup);
 
@@ -569,7 +581,7 @@ export function buildThakuriCavalryRig(opts: ThakuriRigOptions = {}): ThakuriRig
   waistBelt.position.y = 0.14;
   const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.052, 0.025), brassMat);
   beltBuckle.position.set(0, 0.14, 0.132);
-  const chestVest = new THREE.Mesh(new THREE.BoxGeometry(0.275, 0.28, 0.18), vestMat);
+  const chestVest = new THREE.Mesh(new RoundedBoxGeometry(.275,.28,.18,1,.024), vestMat);
   chestVest.position.y = 0.28;
   // Crimson scarf wrap around rider collar
   const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.032, 8, 14), crimsonMat);
@@ -591,9 +603,9 @@ export function buildThakuriCavalryRig(opts: ThakuriRigOptions = {}): ThakuriRig
   const rNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.06, 8), skinMat);
   rNeck.position.y = 0.02;
   const rHeadMats = [skinMat, skinMat, hairMat, skinMat, faceMat, hairMat];
-  const rHead = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.19, 0.175), rHeadMats);
+  const rHead = new THREE.Mesh(new RoundedBoxGeometry(0.175,.19,.175,2,.032), rHeadMats);
   rHead.position.y = 0.125;
-  const rNose = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.044, 0.024), skinMat);
+  const rNose = new THREE.Mesh(new RoundedBoxGeometry(.024,.044,.024,1,.010), skinMat);
   rNose.position.set(0, 0.115, 0.092);
   const rHairBack = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.21, 0.09), hairMat);
   rHairBack.position.set(0, 0.095, -0.065);

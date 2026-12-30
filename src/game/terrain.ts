@@ -187,7 +187,7 @@ export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = size;
       const ctx = canvas.getContext('2d')!;
-      const hex = i === TileType.GRASS ? 0x6c8448 : i === TileType.FOREST ? 0x455b35 : BIOME_INFO[i].color;
+      const hex = i === TileType.GRASS ? 0x657a48 : i === TileType.FOREST ? 0x405b37 : BIOME_INFO[i].color;
       const base = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
       const salt = seed + i * 171 + v * 7919;
       const water = i === TileType.WATER || i === TileType.DEEP_WATER;
@@ -205,14 +205,15 @@ export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
       ctx.putImageData(pixels, 0, 0);
       ctx.scale(size/16,size/16); // preserve stone joint and foliage scale at higher raster resolution
       if (i === TileType.ROAD) {
-        ctx.fillStyle = '#605b51'; ctx.fillRect(0, 0, 16, 16);
+        ctx.fillStyle = '#60594c'; ctx.fillRect(0, 0, 16, 16);
         // Alternating weathered ashlar courses; recesses stay open at each tile boundary.
         for (let row = 0; row < 3; row++) for (let col = -1; col < 4; col++) {
           const x = col * 6 + (row % 2) * 3, y = row * 5;
-          const shade = Math.round(124 + hash2(col, row, salt) * 31);
+          const shade = Math.round(115 + hash2(col, row, salt) * 36);
           ctx.fillStyle = `rgb(${shade + 8},${shade + 2},${shade - 5})`;
-          ctx.fillRect(x + 0.4, y + 0.6, 5.3, 4.3);
-          ctx.fillStyle = 'rgba(255,240,209,.25)'; ctx.fillRect(x + 0.6, y + 0.6, 4.8, 0.6);
+          ctx.beginPath();ctx.moveTo(x+.7,y+.7);ctx.lineTo(x+5.3,y+.55);ctx.lineTo(x+5.65,y+1.05);
+          ctx.lineTo(x+5.55,y+4.2);ctx.lineTo(x+.8,y+4.7);ctx.lineTo(x+.40,y+4.15);ctx.closePath();ctx.fill();
+          ctx.fillStyle = 'rgba(255,240,209,.18)'; ctx.fillRect(x + 0.9, y + 0.7, 4.1, 0.35);
         }
       } else {
         for (let p = 0; p < 18; p++) {

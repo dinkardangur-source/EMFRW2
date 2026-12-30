@@ -6,7 +6,8 @@ import { buildLimbuArcherRig } from './limbuRig';
 import { buildThakuriCavalryRig } from './thakuriRig';
 import { createSurfaceTextures, type SurfaceKind } from './surfaceTextures';
 import { makeMonsterTemplate, cloneMonsterTemplate } from './monsterVisuals';
-import { heritageRoofGeometry, canopyGeometry } from './heritageGeometry';
+import { heritageRoofGeometry } from './heritageGeometry';
+import { buildResourceAsset, buildSettlementAsset } from './worldAssets';
 
 export interface GlowingEntry {
   mat: THREE.MeshStandardMaterial;
@@ -78,6 +79,7 @@ export class ModelLibrary {
   private texCache = new Map<string, THREE.CanvasTexture>();
   private monsterTemplates = new Map<MonsterType, THREE.Group>();
   private resourceTemplates = new Map<string, THREE.Group>();
+  private settlementTemplates = new Map<string, THREE.Group>();
   private surfaceDetail = true;
   private surfaceBumps = new Map<THREE.MeshStandardMaterial, THREE.Texture>();
   readonly glowing: GlowingEntry[] = [];
@@ -91,10 +93,10 @@ export class ModelLibrary {
       : /monsterFur/i.test(key) ? 'fur'
       : /monsterSkin|monsterLeather|monsterBone/i.test(key) ? 'leather'
       : /trunk|rootFlare/i.test(key) ? 'bark'
-      : /leaf|pine|bush|wheat|cactus/i.test(key) ? 'foliage'
+      : /leaf|pine|bush|wheat|cactus|foliage/i.test(key) ? 'foliage'
       : /stone|rock|plinth|brick|terra|stucco/i.test(key) ? 'stone'
       : /wood|timber|fence/i.test(key) ? 'timber'
-      : /steel|goldOre|bGold|citGold|lmGold/i.test(key) ? 'metal'
+      : /steel|goldOre|bGold|citGold|lmGold|metal/i.test(key) ? 'metal'
       : /soil/i.test(key) ? 'soil' : undefined;
     let relief: THREE.Texture | undefined;
     if (surface && !opts.map && !opts.bumpMap && !opts.normalMap) {
@@ -393,11 +395,13 @@ export class ModelLibrary {
   dispose(): void {
     // Resource instances share template geometries. Dispose each exactly once at shutdown.
     const geometries = new Set<THREE.BufferGeometry>();
-    for (const template of this.resourceTemplates.values()) template.traverse(obj => {
+    for (const template of [...this.resourceTemplates.values(),...this.settlementTemplates.values(),...this.monsterTemplates.values()]) template.traverse(obj => {
       if (obj instanceof THREE.Mesh) geometries.add(obj.geometry);
     });
     geometries.forEach(g => g.dispose());
     this.resourceTemplates.clear();
+    this.settlementTemplates.clear();
+    this.monsterTemplates.clear();
     this.matCache.forEach((m) => m.dispose());
     this.matCache.clear();
     this.surfaceBumps.clear();
@@ -405,198 +409,44 @@ export class ModelLibrary {
     this.texCache.clear();
   }
 
-  createResourceMesh(kind: string): THREE.Group {
-    const cached = this.resourceTemplates.get(kind);
-    if (cached) return cached.clone(true);
-    const g = new THREE.Group();
-    if (kind === 'oak') {
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.085, 0.18, 0.95, 10, 3),
-        this.stdMat('trunk', { color: 0x6b4728, roughness: 0.94, metalness: 0.02 }),
-      );
-      trunk.position.y = 0.475;
-      const rootFlare = new THREE.Mesh(
-        new THREE.ConeGeometry(0.24, 0.2, 6),
-        this.stdMat('trunk', { color: 0x6b4728, roughness: 0.94 }),
-      );
-      rootFlare.position.y = 0.08;
-      const leafMat = this.stdMat('oakLeaf', { color: 0x45633a, roughness: 0.88, vertexColors:true });
-      const c1 = new THREE.Mesh(canopyGeometry(0.46,1), leafMat);
-      c1.position.set(0, 1.05, 0);
-      const c2 = new THREE.Mesh(
-        canopyGeometry(0.32,2),
-        this.stdMat('oakLeaf2', { color: 0x68804b, roughness: 0.88, vertexColors:true }),
-      );
-      c2.position.set(0.22, 1.24, 0.15);
-      const c3 = new THREE.Mesh(canopyGeometry(0.30,3), leafMat);
-      c3.position.set(-0.22, 0.96, -0.14);
-      c1.scale.set(1.22, 0.82, 1.05);
-      c2.scale.set(0.95, 0.9, 1.15);
-      c3.scale.set(1.15, 0.85, 0.9);
-      g.add(trunk, rootFlare, c1, c2, c3);
-      const crownTip=new THREE.Mesh(canopyGeometry(.26,4),leafMat);crownTip.position.set(-.08,1.43,-.08);g.add(crownTip);
-      const flankLobe=new THREE.Mesh(canopyGeometry(.23,5),leafMat);flankLobe.position.set(.33,.99,-.08);g.add(flankLobe);
-      // Forked branches break the toy-like silhouette while keeping the original footprint.
-      for (const side of [-1, 1]) {
-        const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.065, 0.43, 7), trunk.material);
-        branch.position.set(side * 0.16, 0.72, 0.02);
-        branch.rotation.z = -side * 0.62;
-        g.add(branch);
-      }
-    } else if (kind === 'pine' || kind === 'snowpine') {
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.14, 0.72, 6),
-        this.stdMat('trunk', { color: 0x6b4728, roughness: 0.94 }),
-      );
-      trunk.position.y = 0.36;
-      g.add(trunk);
-      const pMat = this.stdMat(`pine_${kind}`, {
-        color: kind === 'snowpine' ? 0xd3e0dc : 0x305a38,
-        roughness: kind === 'snowpine' ? 0.65 : 0.88,
-      });
-      for (let i = 0; i < 5; i++) {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.49 - i * 0.076, 0.62, 12, 2), pMat);
-        cone.position.y = 0.68 + i * 0.265;
-        cone.rotation.y = i * 0.62;
-        cone.scale.set(1, 1, 0.91 + i * 0.04);
-        g.add(cone);
-      }
-      if (kind === 'snowpine') {
-        const inner = new THREE.Mesh(
-          new THREE.ConeGeometry(0.42, 0.52, 6),
-          this.stdMat('pine_under', { color: 0x26523b, roughness: 0.92 }),
-        );
-        inner.position.y = 0.54;
-        g.add(inner);
-      }
-    } else if (kind === 'cactus') {
-      const cMat = this.stdMat('cactus', { color: 0x438e46, roughness: 0.78 });
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.15, 7), cMat);
-      stem.position.y = 0.575;
-      const a1 = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.45, 6), cMat);
-      a1.position.set(0.22, 0.68, 0);
-      a1.rotation.z = -0.35;
-      const a2 = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.38, 6), cMat);
-      a2.position.set(-0.2, 0.54, 0);
-      a2.rotation.z = 0.4;
-      const flower = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.08, 0),
-        this.stdMat('cFlower', { color: 0xff6b8b, roughness: 0.5 }),
-      );
-      flower.position.set(0, 1.18, 0);
-      g.add(stem, a1, a2, flower);
-    } else if (kind === 'stone') {
-      const r1 = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.36, 0),
-        this.stdMat('rockRes', { color: 0x8d959e, roughness: 0.9, flatShading: true }),
-      );
-      r1.position.set(0, 0.24, 0);
-      r1.scale.set(1.15, 0.85, 1.0);
-      const r2 = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.22, 0),
-        this.stdMat('rockDark', { color: 0x626a73, roughness: 0.94, flatShading: true }),
-      );
-      r2.position.set(0.26, 0.14, 0.15);
-      const r3 = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.16, 0),
-        this.stdMat('rockRes', { color: 0x8d959e, roughness: 0.9, flatShading: true }),
-      );
-      r3.position.set(-0.22, 0.11, 0.18);
-      g.add(r1, r2, r3);
-    } else if (kind === 'gold') {
-      const base = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.35, 0),
-        this.stdMat('goldRock', { color: 0x4b4e57, roughness: 0.92, flatShading: true }),
-      );
-      base.position.y = 0.22;
-      base.scale.set(1.12, 0.82, 1.0);
-      g.add(base);
-      const gm = this.stdMat('goldOre', {
-        color: 0xffcb42,
-        metalness: 0.88,
-        roughness: 0.2,
-        emissive: 0x6b4200,
-        emissiveIntensity: 0.35,
-      });
-      for (let i = 0; i < 4; i++) {
-        const ang = (i / 4) * Math.PI * 2;
-        const nug = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), gm);
-        nug.position.set(Math.cos(ang) * 0.22, 0.34 + (i % 2) * 0.08, Math.sin(ang) * 0.22);
-        nug.rotation.set(i, i * 0.7, 0);
-        g.add(nug);
-      }
-    } else if (kind === 'crystal') {
-      const plinth = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.34, 0.4, 0.12, 6),
-        this.stdMat('rockDark', { color: 0x626a73, roughness: 0.94, flatShading: true }),
-      );
-      plinth.position.y = 0.06;
-      g.add(plinth);
-      const cm = this.stdMat('manaCrys', {
-        color: 0x42e9ff,
-        emissive: 0x0b7da8,
-        emissiveIntensity: 0.95,
-        roughness: 0.12,
-        metalness: 0.35,
-      });
-      for (let i = 0; i < 4; i++) {
-        const sp = new THREE.Mesh(new THREE.OctahedronGeometry(0.16 + (i === 0 ? 0.08 : 0), 0), cm);
-        sp.scale.set(0.72, 2.25 - i * 0.32, 0.72);
-        const a = (i / 4) * Math.PI * 2;
-        sp.position.set(i === 0 ? 0 : Math.cos(a) * 0.18, 0.46 - i * 0.05, i === 0 ? 0 : Math.sin(a) * 0.18);
-        sp.rotation.z = i === 0 ? 0 : (i - 2) * 0.22;
-        g.add(sp);
-      }
-    } else if (kind === 'berry') {
-      const bush = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.32, 0),
-        this.stdMat('bush', { color: 0x3b8036, roughness: 0.88 }),
-      );
-      bush.position.y = 0.22;
-      bush.scale.set(1.1, 0.8, 1.1);
-      g.add(bush);
-      const bm = this.stdMat('berryRed', { color: 0xe63946, roughness: 0.32 });
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 6), bm);
-        dot.position.set(Math.cos(a) * 0.24, 0.28 + (i % 2) * 0.1, Math.sin(a) * 0.24);
-        g.add(dot);
-      }
-    } else if (kind === 'wheat') {
-      // Rich golden terraced Farm plot resource deposit
-      const soil = new THREE.Mesh(
-        new THREE.BoxGeometry(0.88, 0.06, 0.88),
-        this.stdMat('farmSoil', { color: 0x6b4725, roughness: 0.96 }),
-      );
-      soil.position.y = 0.03;
-      const wood = this.stdMat('farmFence', { color: 0x8d6338, roughness: 0.88 });
-      const wheatMat = this.stdMat('farmWheat', { color: 0xebb93d, roughness: 0.86 });
-      const hayMat = this.stdMat('farmHay', { color: 0xf4ce63, roughness: 0.9 });
-      g.add(soil);
-      for (const sx of [-0.3, 0, 0.3]) {
-        for (const sz of [-0.28, 0, 0.28]) {
-          const clump = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24 + ((sx + sz) === 0 ? 0.08 : 0), 0.14), wheatMat);
-          clump.position.set(sx, 0.16, sz);
-          g.add(clump);
-        }
-      }
-      const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.28, 8), hayMat);
-      bale.rotation.z = Math.PI / 2;
-      bale.position.set(0.18, 0.19, 0.14);
-      const railN = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.05, 0.05), wood);
-      railN.position.set(0, 0.22, -0.42);
-      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.06), wood);
-      postL.position.set(-0.4, 0.14, -0.42);
-      const postR = postL.clone();
-      postR.position.x = 0.4;
-      g.add(bale, railN, postL, postR);
+  createResourceMesh(kind:string):THREE.Group {
+    let template=this.resourceTemplates.get(kind);
+    if(!template){
+      template=buildResourceAsset(kind,this.stdMat.bind(this));
+      this.resourceTemplates.set(kind,template);
     }
-    this.enableShadow(g, true, true);
-    this.resourceTemplates.set(kind, g);
-    return g.clone(true);
+    return template.clone(true);
+  }
+
+  /** Static architecture is shared; spinner, floating crystal and flag state belong to each instance. */
+  private createSettlementModel(type:BuildingType,isEnemy:boolean):THREE.Group{
+    const key=type+':'+isEnemy;
+    let template=this.settlementTemplates.get(key);
+    if(!template){
+      const roof=this.stdMat('settlementRoof'+isEnemy,{color:0xdad3bd,map:this.getHistoricRoofTexture(isEnemy),roughness:.88,side:THREE.DoubleSide});
+      const brick=this.stdMat('settlementHeritageBrick',{color:0xffffff,map:this.getHistoricBrickTexture(),roughness:.94});
+      const plaster=this.stdMat('settlementStucco',{color:0xd5c7b0,roughness:.96});
+      template=buildSettlementAsset(type,this.stdMat.bind(this),{roof,brick,plaster});
+      const spinner=template.userData.spinner as THREE.Object3D|undefined;
+      const floater=template.userData.floater as THREE.Object3D|undefined;
+      if(spinner)spinner.name='settlementSpinner';
+      if(floater)floater.name='settlementFloater';
+      const flags=template.userData.flags as THREE.Object3D[]|undefined;
+      flags?.forEach((f,i)=>f.name='settlementFlag'+i);
+      // Clone only serializable metadata, never a circular live Object3D reference.
+      template.userData={floaterBaseY:template.userData.floaterBaseY,flagCount:flags?.length??0};
+      this.enableShadow(template,true,true);
+      this.settlementTemplates.set(key,template);
+    }
+    const clone=template.clone(true);
+    clone.userData.spinner=clone.getObjectByName('settlementSpinner');
+    clone.userData.floater=clone.getObjectByName('settlementFloater');
+    clone.userData.flags=Array.from({length:clone.userData.flagCount??0},(_,i)=>clone.getObjectByName('settlementFlag'+i)).filter(Boolean);
+    return clone;
   }
 
   createBuildingMesh(type: BuildingType, isEnemy = false): THREE.Group {
+    if(type!=='citadel')return this.createSettlementModel(type,isEnemy);
     const g = new THREE.Group();
     const stone = this.stdMat('bStone', { color: 0xb5bcc4, roughness: 0.86, metalness: 0.04 });
     const darkStone = this.stdMat('bDarkStone', { color: 0x626a75, roughness: 0.92, metalness: 0.06 });
@@ -643,14 +493,14 @@ export class ModelLibrary {
         metalness: 0.04,
       });
       const stepGrey = this.stdMat('citStepGrey', { color: 0xbac0ca, roughness: 0.84, metalness: 0.05 });
-      const plinthDark = this.stdMat('citPlinthDark', { color: 0x8e95a0, roughness: 0.88, metalness: 0.06 });
+      const plinthDark = this.stdMat('citPlinthDark', { color: 0x646962, roughness: 0.88, metalness: 0.06 });
       const apronMat = this.stdMat('citApron', {
         color: 0xffffff,
         map: this.getSandstoneApronTexture(),
         roughness: 0.85,
         metalness: 0.02,
       });
-      const apronRimMat = this.stdMat('citApronRim', { color: 0xd4b97c, roughness: 0.72, metalness: 0.14 });
+      const apronRimMat = this.stdMat('citApronStoneRim', { color: 0x7c7865, roughness: 0.96, metalness: 0.03 });
       const roofTone = isEnemy ? 0x85503c : 0x3c565f;
       const royalRoof = this.stdMat(`citRoof_${roofTone}`, {
         color: 0xffffff, map:this.getHistoricRoofTexture(isEnemy),
@@ -913,184 +763,6 @@ export class ModelLibrary {
 
       g.userData.waveFlags = waveFlags;
       g.userData.flags = legacyFlags;
-    } else if (type === 'crystal_tower') {
-      // One-Star Crystal Tower (Nepalese Pagoda + Starlight Crystal)
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.24, 0.86), darkStone);
-      base.position.y = 0.12;
-      const mid = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.92, 0.62), brick);
-      mid.position.y = 0.7;
-      const eave = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.34, 4), roof);
-      eave.position.y = 1.24;
-      eave.rotation.y = Math.PI / 4;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.045, 6, 12), gold);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = 1.48;
-      const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), cyanCrys);
-      star.scale.set(0.85, 1.35, 0.85);
-      star.position.y = 1.92;
-      g.add(base, mid, eave, ring, star);
-      g.userData.floater = star;
-      g.userData.floaterBaseY = 1.92;
-    } else if (type === 'arcane_tower') {
-      // Arcane Crystal Fortress Tower
-      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.26, 8), darkStone);
-      plinth.position.y = 0.13;
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.42, 1.5, 8), this.stdMat('wizStone', { color: 0x56487a, roughness: 0.68 }));
-      shaft.position.y = 1.0;
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.055, 6, 14), gold);
-      collar.rotation.x = Math.PI / 2;
-      collar.position.y = 1.72;
-      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), arcaneCrys);
-      orb.position.y = 2.15;
-      orb.scale.set(0.85, 1.4, 0.85);
-      const orbitRing = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.03, 6, 16), arcaneCrys);
-      orbitRing.position.y = 2.15;
-      orbitRing.rotation.x = 0.6;
-      g.add(plinth, shaft, collar, orb, orbitRing);
-      g.userData.floater = orb;
-      g.userData.floaterBaseY = 2.15;
-      g.userData.spinner = orbitRing;
-    } else if (type === 'blue_shrine') {
-      // Mystical Blue Crystal Shrine
-      const dais = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.54, 0.2, 8), stone);
-      dais.position.y = 0.1;
-      const pool = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.36, 0.36, 0.04, 16),
-        this.stdMat('shrineWater', { color: 0x22d3ee, emissive: 0x0284c7, emissiveIntensity: 0.85, roughness: 0.15 }),
-      );
-      pool.position.y = 0.21;
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.95, 6), carvedWood);
-        p.position.set(Math.cos(a) * 0.34, 0.65, Math.sin(a) * 0.34);
-        g.add(p);
-      }
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.38, 4), gold);
-      cap.position.y = 1.28;
-      cap.rotation.y = Math.PI / 4;
-      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), cyanCrys);
-      gem.scale.set(0.75, 1.5, 0.75);
-      gem.position.y = 0.78;
-      g.add(dais, pool, cap, gem);
-      g.userData.floater = gem;
-      g.userData.floaterBaseY = 0.78;
-    } else if (type === 'house') {
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.52, 0.72), this.stdMat('plaster', { color: 0xefe3ca, roughness: 0.86 }));
-      base.position.y = 0.26;
-      const r = new THREE.Mesh(new THREE.ConeGeometry(0.64, 0.5, 4), terra);
-      r.position.y = 0.76;
-      r.rotation.y = Math.PI / 4;
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 0.06), carvedWood);
-      door.position.set(0, 0.14, 0.37);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.06), winGlow);
-      win.position.set(0.21, 0.3, 0.37);
-      const chim = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.14), darkStone);
-      chim.position.set(-0.2, 0.82, -0.15);
-      g.add(base, r, door, win, chim);
-    } else if (type === 'lumber') {
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.48, 0.62), timber);
-      cab.position.set(0, 0.24, -0.06);
-      const r = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.76), this.stdMat('lumbRoof', { color: 0x5c422a, roughness: 0.85 }));
-      r.position.set(0, 0.52, -0.06);
-      r.rotation.x = 0.14;
-      g.add(cab, r);
-      for (let i = 0; i < 3; i++) {
-        const log = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.08, 0.48, 6),
-          this.stdMat('trunk', { color: 0x6b4728, roughness: 0.94 }),
-        );
-        log.rotation.z = Math.PI / 2;
-        log.position.set(0, 0.09 + (i === 2 ? 0.11 : 0), 0.32 + (i % 2) * 0.11);
-        g.add(log);
-      }
-      const blade = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.19, 0.19, 0.04, 10),
-        this.stdMat('steel', { color: 0xd1d5db, metalness: 0.88, roughness: 0.22 }),
-      );
-      blade.position.set(0.42, 0.32, 0);
-      blade.rotation.z = Math.PI / 2;
-      blade.userData.spinX = true;
-      g.add(blade);
-      g.userData.spinner = blade;
-    } else if (type === 'mine') {
-      const hill = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 0), darkStone);
-      hill.position.set(0, 0.28, -0.08);
-      hill.scale.set(1.1, 0.85, 0.9);
-      const arch = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.44, 0.24), timber);
-      arch.position.set(0, 0.22, 0.24);
-      const hole = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.32, 0.14), this.stdMat('mineDark', { color: 0x0f1218, roughness: 1 }));
-      hole.position.set(0, 0.18, 0.32);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), winGlow);
-      lamp.position.set(0.2, 0.4, 0.38);
-      g.add(hill, arch, hole, lamp);
-    } else if (type === 'farm') {
-      const soil = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.92), this.stdMat('soil', { color: 0x6b4e2e, roughness: 0.95 }));
-      soil.position.y = 0.025;
-      g.add(soil);
-      const wheat = this.stdMat('wheat', { color: 0xe6be46, roughness: 0.9 });
-      for (let x = -0.28; x <= 0.04; x += 0.16) {
-        for (let z = -0.32; z <= 0.32; z += 0.2) {
-          const st = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.22, 0.11), wheat);
-          st.position.set(x, 0.14, z);
-          g.add(st);
-        }
-      }
-      const mill = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.95, 7), this.stdMat('plaster', { color: 0xefe3ca, roughness: 0.86 }));
-      mill.position.set(0.26, 0.48, -0.18);
-      const mRoof = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.26, 7), terra);
-      mRoof.position.set(0.26, 1.06, -0.18);
-      const rotor = new THREE.Group();
-      rotor.position.set(0.26, 0.82, -0.02);
-      for (let i = 0; i < 4; i++) {
-        const b = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.42, 0.03), timber);
-        b.rotation.z = (i * Math.PI) / 2;
-        b.position.set(Math.sin((i * Math.PI) / 2) * 0.22, Math.cos((i * Math.PI) / 2) * 0.22, 0);
-        rotor.add(b);
-      }
-      g.add(mill, mRoof, rotor);
-      g.userData.spinner = rotor;
-    } else if (type === 'barracks') {
-      const hall = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.62, 0.8), brick);
-      hall.position.y = 0.31;
-      const top = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.16, 0.88), darkStone);
-      top.position.y = 0.68;
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.38, 0.08), carvedWood);
-      door.position.set(0, 0.2, 0.41);
-      const ban = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.38, 0.04), this.stdMat('barFlag', { color: 0xc23b3b, roughness: 0.5 }));
-      ban.position.set(-0.28, 0.44, 0.42);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.76, 5), darkStone);
-      pole.position.set(0.32, 1.08, 0.26);
-      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.03), this.stdMat('barFlag2', { color: 0xffd166, roughness: 0.5 }));
-      flag.position.set(0.5, 1.32, 0.26);
-      g.add(hall, top, door, ban, pole, flag);
-      g.userData.flags = [flag];
-    } else if (type === 'watchtower') {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 1.25, 8), stone);
-      base.position.y = 0.625;
-      const plat = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.76), timber);
-      plat.position.y = 1.26;
-      const rW = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.48, 4), roof);
-      rW.position.y = 1.78;
-      rW.rotation.y = Math.PI / 4;
-      for (const sx of [-0.3, 0.3]) {
-        for (const sz of [-0.3, 0.3]) {
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.36, 0.07), timber);
-          post.position.set(sx, 1.46, sz);
-          g.add(post);
-        }
-      }
-      const lan = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), winGlow);
-      lan.position.set(0, 1.48, 0);
-      g.add(base, plat, rW, lan);
-    } else if (type === 'wall') {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.74, 0.44), stone);
-      body.position.y = 0.37;
-      g.add(body);
-      for (let i = -1; i <= 1; i += 2) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.22, 0.46), stone);
-        m.position.set(i * 0.28, 0.85, 0);
-        g.add(m);
-      }
     }
 
     return this.enableShadow(g, true, true);
@@ -1197,31 +869,31 @@ export class ModelLibrary {
   createWorldLandmarkMesh(tier: ShrineTier): THREE.Group {
     const g = new THREE.Group();
     const meta = SHRINE_TIER_META[tier];
-    const marble = this.stdMat('lmMarble', { color: 0xebeef2, roughness: 0.72, metalness: 0.06 });
-    const slate = this.stdMat('lmSlate', { color: 0x4b5563, roughness: 0.88, metalness: 0.08 });
-    const gold = this.stdMat('lmGold', { color: 0xebb942, metalness: 0.86, roughness: 0.22 });
-    const crimson = this.stdMat('lmCrimson', { color: 0x991b1b, roughness: 0.62, metalness: 0.1 });
-    const royalBlue = this.stdMat('lmRoyalBlue', { color: 0x1e40af, roughness: 0.48, metalness: 0.22 });
+    const marble = this.stdMat('lmHeritageBrick', { color: 0xffffff, map:this.getHistoricBrickTexture(),roughness:.94 });
+    const slate = this.stdMat('lmSlateStone', { color: 0x70776d, roughness: .96,metalness:.04 });
+    const gold = this.stdMat('lmGold', { color: 0xb39a58, metalness: .62,roughness:.46 });
+    const crimson = this.stdMat('lmCrimsonWood', { color: 0x75483b, roughness: .89 });
+    const royalBlue = this.stdMat('lmHeritageRoof', { color: 0xbfc4bd,map:this.getHistoricRoofTexture(false),roughness:.88,side:THREE.DoubleSide });
     const carvedWood = this.stdMat('lmWood', { color: 0x5c341d, roughness: 0.82 });
 
     const crystalMat = this.stdMat(`lmCrys_${tier}`, {
       color: meta.colorNum,
       emissive: meta.beamColor,
-      emissiveIntensity: tier === 'congress' ? 1.1 : 1.35,
+      emissiveIntensity: tier === 'congress' ? .76 : .80,
       roughness: 0.12,
       metalness: 0.35,
     });
     const runeMat = new THREE.MeshBasicMaterial({
       color: meta.colorNum,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.24,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     const beamMat = new THREE.MeshBasicMaterial({
       color: meta.beamColor,
       transparent: true,
-      opacity: tier === 'congress' ? 0.2 : tier === 'A' ? 0.24 : 0.19,
+      opacity: tier === 'congress' ? .12 : tier === 'A' ? .14 : .10,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -1268,8 +940,8 @@ export class ModelLibrary {
       hall.position.y = 1.94;
       const cornice = new THREE.Mesh(new THREE.CylinderGeometry(2.45, 2.25, 0.32, 16), crimson);
       cornice.position.y = 3.12;
-      const eave = new THREE.Mesh(new THREE.ConeGeometry(2.85, 0.62, 16), royalBlue);
-      eave.position.y = 3.56;
+      const eave = new THREE.Mesh(heritageRoofGeometry(5.35,5.35,.70,.4,.20),royalBlue);
+      eave.position.y=3.27;
       const goldBand = new THREE.Mesh(new THREE.TorusGeometry(2.16, 0.08, 8, 24), gold);
       goldBand.rotation.x = Math.PI / 2;
       goldBand.position.y = 3.04;
@@ -1293,22 +965,15 @@ export class ModelLibrary {
       upperTrim.position.y = 5.4;
       g.add(upperHall, upperTrim);
 
-      // Towering golden & royal-blue imperial dome
-      const dome = new THREE.Mesh(
-        new THREE.SphereGeometry(1.45, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2),
-        royalBlue,
-      );
-      dome.position.y = 5.42;
-      dome.scale.set(1, 1.15, 1);
-      g.add(dome);
-
-      // Golden meridian ribs over the dome
-      for (let i = 0; i < 4; i++) {
-        const rib = new THREE.Mesh(new THREE.TorusGeometry(1.47, 0.045, 6, 20, Math.PI), gold);
-        rib.position.y = 5.42;
-        rib.scale.set(1, 1.15, 1);
-        rib.rotation.y = (i * Math.PI) / 4;
-        g.add(rib);
+      // Multi-tier Newar-inspired senate roof rather than a glossy fantasy dome.
+      const upperRoof=new THREE.Mesh(heritageRoofGeometry(3.65,3.65,1.06,.30,.17),royalBlue);
+      upperRoof.position.y=5.38;
+      const topRoof=new THREE.Mesh(heritageRoofGeometry(2.10,2.10,.63,.16,.10),royalBlue);
+      topRoof.position.y=6.35;
+      const capTrim=new THREE.Mesh(new THREE.CylinderGeometry(.64,.71,.11,12),gold);capTrim.position.y=6.96;
+      g.add(upperRoof,topRoof,capTrim);
+      for(const x of [-1.55,1.55])for(const z of [-1.55,1.55]){
+        const corner=new THREE.Mesh(new THREE.BoxGeometry(.21,.26,.21),gold);corner.position.set(x,5.45,z);g.add(corner);
       }
 
       // Crown cupola & floating golden Imperial Star crystal
@@ -1337,12 +1002,10 @@ export class ModelLibrary {
         tg.position.set(tx, 0.36, tz);
         const ts = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.54, 2.35, 8), marble);
         ts.position.y = 1.18;
-        const tr1 = new THREE.Mesh(new THREE.ConeGeometry(0.76, 0.55, 4), crimson);
-        tr1.position.y = 2.58;
-        tr1.rotation.y = Math.PI / 4;
-        const tr2 = new THREE.Mesh(new THREE.ConeGeometry(0.54, 0.5, 4), gold);
-        tr2.position.y = 3.05;
-        tr2.rotation.y = Math.PI / 4;
+        const tr1=new THREE.Mesh(heritageRoofGeometry(1.25,1.25,.43,.10,.08),royalBlue);
+        tr1.position.y=2.37;
+        const tr2=new THREE.Mesh(heritageRoofGeometry(.83,.83,.43,.08,.06),royalBlue);
+        tr2.position.y=2.83;
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.0, 6), gold);
         pole.position.y = 3.65;
         const fMat = this.stdMat(`congFlag_${i}`, {
@@ -1385,11 +1048,14 @@ export class ModelLibrary {
       daisTrim.position.y = 0.35;
       const pool = new THREE.Mesh(
         new THREE.CylinderGeometry(0.84 * rScale, 0.84 * rScale, 0.06, 20),
-        crystalMat,
+        this.stdMat('lmWater'+tier,{color:meta.colorNum,roughness:.38,metalness:.17,emissive:meta.beamColor,emissiveIntensity:.09}),
       );
       pool.position.y = 0.38;
-      g.add(dais, daisTrim, pool);
-
+      g.add(dais,daisTrim,pool);
+      for(let i=0;i<3;i++){
+        const step=new THREE.Mesh(new THREE.BoxGeometry((.78+i*.16)*rScale,.105,.22*rScale),slate);
+        step.position.set(0,.305-i*.10,(1.00+i*.15)*rScale);g.add(step);
+      }
       // Temple pillars
       for (let i = 0; i < cols; i++) {
         const a = (i / cols) * Math.PI * 2 + Math.PI / cols;
@@ -1398,19 +1064,26 @@ export class ModelLibrary {
           tier === 'A' ? crimson : carvedWood,
         );
         p.position.set(Math.cos(a) * 0.78 * rScale, 0.38 + 0.72 * rScale, Math.sin(a) * 0.78 * rScale);
-        g.add(p);
+        const pillarBase=new THREE.Mesh(new THREE.BoxGeometry(.28*rScale,.13,.28*rScale),slate);
+        pillarBase.position.set(p.position.x,.45,p.position.z);
+        const pillarCap=new THREE.Mesh(new THREE.BoxGeometry(.27*rScale,.15,.27*rScale),gold);
+        pillarCap.position.set(p.position.x,.39+1.39*rScale,p.position.z);
+        g.add(p,pillarBase,pillarCap);
       }
 
       // Roof tiers
-      const roofColor = tier === 'A' ? crimson : tier === 'B' ? this.stdMat('shrineRoofB', { color: 0x581c87, roughness: 0.48, metalness: 0.25 }) : royalBlue;
-      const roof1 = new THREE.Mesh(new THREE.ConeGeometry(1.22 * rScale, 0.62 * rScale, 8), roofColor);
-      roof1.position.y = 0.38 + 1.62 * rScale;
-      g.add(roof1);
-
-      if (tier === 'A' || tier === 'B') {
-        const roof2 = new THREE.Mesh(new THREE.ConeGeometry(0.86 * rScale, 0.56 * rScale, 8), gold);
-        roof2.position.y = 0.38 + 2.18 * rScale;
-        g.add(roof2);
+      const roofColor=this.stdMat('lmRoofTile'+tier,{color:tier==='A'?0xe1b3a0:tier==='B'?0xc9b9d9:0xc0d2d7,map:this.getHistoricRoofTexture(tier==='A'),roughness:.89,side:THREE.DoubleSide});
+      const roof1=new THREE.Mesh(heritageRoofGeometry(2.25*rScale,2.25*rScale,.65*rScale,.13,.1*rScale),roofColor);
+      roof1.position.y=.38+1.43*rScale;g.add(roof1);
+      if(tier==='A'||tier==='B'){
+        const roof2=new THREE.Mesh(heritageRoofGeometry(1.45*rScale,1.45*rScale,.52*rScale,.08,.07*rScale),roofColor);
+        roof2.position.y=.38+2.04*rScale;g.add(roof2);
+      }
+      const finial=new THREE.Mesh(new THREE.CylinderGeometry(.06,.15,.25,8),gold);
+      finial.position.y=.38+(tier==='C'?2.11:2.64)*rScale;g.add(finial);
+      for(const side of [-1,1]){
+        const lintel=new THREE.Mesh(new THREE.BoxGeometry(1.54*rScale,.105,.115),carvedWood);
+        lintel.position.set(0,.38+1.40*rScale,side*.78*rScale);g.add(lintel);
       }
 
       // Floating glowing shrine crystal core

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 export type MagarAnimState = 'idle' | 'walk' | 'attack' | 'mine';
 
@@ -734,7 +735,7 @@ export function buildMagarInfantryRig(opts: MagarRigOptions = {}): MagarRigRefs 
   shirtChest.position.y = 0.625;
 
   // Charcoal waistcoat sides/back wrapping shirt
-  const vestBack = new THREE.Mesh(new THREE.BoxGeometry(0.296, 0.29, 0.095), vestMat);
+  const vestBack = new THREE.Mesh(new RoundedBoxGeometry(.296,.29,.095,1,.014), vestMat);
   vestBack.position.set(0, 0.625, -0.056);
   const vestLeft = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.285, 0.14), vestMat);
   vestLeft.position.set(-0.104, 0.625, 0.038);
@@ -803,15 +804,15 @@ export function buildMagarInfantryRig(opts: MagarRigOptions = {}): MagarRigRefs 
 
   // Sculpted head with painted face texture on front (+Z) face
   const headMats = [skinMat, skinMat, hairMat, skinMat, faceMat, hairMat];
-  const headBox = new THREE.Mesh(new THREE.BoxGeometry(0.185, 0.205, 0.185), headMats);
+  const headBox = new THREE.Mesh(new RoundedBoxGeometry(0.185,0.205,0.185,2,.034), headMats);
   headBox.position.y = 0.125;
 
   // Subtle nose bridge geometry
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.048, 0.028), skinMat);
+  const nose = new THREE.Mesh(new RoundedBoxGeometry(.028,.048,.028,1,.011), skinMat);
   nose.position.set(0, 0.115, 0.098);
 
   // Ears
-  const earL = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.058, 0.04), skinMat);
+  const earL = new THREE.Mesh(new RoundedBoxGeometry(.026,.058,.04,1,.012), skinMat);
   earL.position.set(-0.1, 0.125, -0.005);
   const earR = earL.clone();
   earR.position.x = 0.1;
@@ -830,7 +831,7 @@ export function buildMagarInfantryRig(opts: MagarRigOptions = {}): MagarRigRefs 
   topiCrown.position.set(0, 0.246, -0.008);
   topiCrown.rotation.x = -0.14;
   // Slightly creased top peak
-  const topiRidge = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.034, 0.16), topiMat);
+  const topiRidge = new THREE.Mesh(new RoundedBoxGeometry(.112,.034,.16,1,.011), topiMat);
   topiRidge.position.set(0, 0.302, -0.022);
   topiRidge.rotation.x = -0.14;
 
