@@ -904,6 +904,12 @@ export function updateThakuriRigPose(
       attackPhase = opts.attackProgress !== undefined
         ? THREE.MathUtils.clamp(opts.attackProgress, 0, 1)
         : (time * 0.92) % 1;
+      const thrust=Math.sin(attackPhase*Math.PI);
+      bodyY=.025*thrust;bodyPitch=-.065*thrust;neckPitch=.16-.13*thrust;
+      legAngles=[-.12-.12*thrust,.10,.14,-.10];kneeAngles=[.15,.08,.1,.08];
+      tailPitch=.28;capeTilt=.76;capeWaveAmp=.4;
+      riderPitch=.12+.21*thrust;riderY=.99+.015*thrust;
+      hoofDustPulse=false;
       if (refs.prevAttackPhase < 0.48 && attackPhase >= 0.48) {
         attackHitFrame = true;
       }
@@ -1019,7 +1025,7 @@ export function updateThakuriRigPose(
     riderPitch -= 0.18;
   }
 
-  const k = dt > 0 ? 12 : 1000;
+  const k = dt > 0 ? (isAttack || isMine ? 22 : 14) : 1000;
   const safeDt = Math.max(dt, 0.001);
 
   refs.horseBodyGroup.position.y = THREE.MathUtils.damp(refs.horseBodyGroup.position.y, bodyY, k, safeDt);

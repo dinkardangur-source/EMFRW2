@@ -176,7 +176,7 @@ export function grassTint(x:number,y:number,seed:number):number {
     +(valueNoise(x*.045,y*.045,seed+111)-.5)*.30;
 }
 /** Seeded, natural terrain swatches: soft pigment, grass blades, sediment and worn stone.
- * Keeps the same tile footprint, logical biome and local texture memory budget.
+ * Keeps the same tile footprint, logical biome and local atlas below 2048 pixels per side.
  */
 export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
   const result: HTMLCanvasElement[][] = [];
@@ -194,17 +194,18 @@ export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
       const grass = i === TileType.GRASS || i === TileType.FOREST;
       const pixels = ctx.createImageData(size, size);
       for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-        const mottling = valueNoise(x * 0.16, y * 0.16, salt + 7) - 0.5;
+        const mottling = valueNoise(x * 0.075, y * 0.075, salt + 7) - 0.5;
         const grain = hash2(x, y, salt + 31) - 0.5;
         const ripples = water ? Math.sin(y * 1.6 + Math.sin(x * 0.39 + v) * 1.8) * 3 : 0;
-        const tone = mottling * (grass ? 36 : 22) + grain * (grass ? 20 : 14) + ripples;
+        const tone = mottling * (grass ? 13 : 18) + grain * (grass ? 4 : 8) + ripples;
         const off = (y * size + x) * 4;
         for (let c = 0; c < 3; c++) pixels.data[off + c] = Math.round(Math.max(0, Math.min(255, base[c] + tone)));
         pixels.data[off + 3] = 255;
       }
       ctx.putImageData(pixels, 0, 0);
+      ctx.scale(size/16,size/16); // preserve stone joint and foliage scale at higher raster resolution
       if (i === TileType.ROAD) {
-        ctx.fillStyle = '#605b51'; ctx.fillRect(0, 0, size, size);
+        ctx.fillStyle = '#605b51'; ctx.fillRect(0, 0, 16, 16);
         // Alternating weathered ashlar courses; recesses stay open at each tile boundary.
         for (let row = 0; row < 3; row++) for (let col = -1; col < 4; col++) {
           const x = col * 6 + (row % 2) * 3, y = row * 5;
@@ -214,13 +215,13 @@ export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
           ctx.fillStyle = 'rgba(255,240,209,.25)'; ctx.fillRect(x + 0.6, y + 0.6, 4.8, 0.6);
         }
       } else {
-        for (let p = 0; p < 26; p++) {
-          const x = hash2(p, 91, salt) * size, y = hash2(p, 97, salt) * size;
+        for (let p = 0; p < 18; p++) {
+          const x = hash2(p, 91, salt) * 16, y = hash2(p, 97, salt) * 16;
           if (grass) {
-            ctx.strokeStyle = p % 3 ? 'rgba(20,49,19,.18)' : 'rgba(192,207,126,.32)';
+            ctx.strokeStyle = p % 3 ? 'rgba(31,55,24,.13)' : 'rgba(189,205,137,.17)';
             ctx.lineWidth = 0.65; ctx.beginPath(); ctx.moveTo(x, y);
             ctx.quadraticCurveTo(x - 0.65, y - 0.85, x + (p % 2 ? 0.65 : -0.65), y - 2.0); ctx.stroke();
-            if (v === 2 && p < 4) { ctx.fillStyle = 'rgba(250,217,122,.66)'; ctx.fillRect(x, y, 0.9, 0.9); }
+            if (v === 2 && p < 1) { ctx.fillStyle = 'rgba(231,198,117,.40)'; ctx.fillRect(x, y, 0.9, 0.9); }
           } else if (water) {
             if (p % 4 === 0) { ctx.fillStyle = 'rgba(183,225,240,.20)'; ctx.fillRect(x, y, 2.7 + p % 3, 0.55); }
           } else if (i === TileType.SAND || i === TileType.DESERT) {

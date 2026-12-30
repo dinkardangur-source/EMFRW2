@@ -1041,7 +1041,7 @@ export function updateMagarRigPose(
   dt: number,
   opts: MagarPoseUpdateOptions = {},
 ): MagarPoseResult {
-  const dampSpeed = 14;
+  const dampSpeed = state === 'attack' || state === 'mine' ? 23 : 15;
   const isMine = state === 'mine';
   const isAttack = state === 'attack';
   const isWalk = state === 'walk';
@@ -1101,8 +1101,8 @@ export function updateMagarRigPose(
     const liftL = Math.max(0, c);
     const liftR = Math.max(0, -c);
 
-    torsoY = Math.abs(s) * 0.058;
-    torsoRotX = 0.15;
+    torsoY = Math.abs(s) * 0.042;
+    torsoRotX = 0.10;
     torsoRotY = s * 0.1;
     headRotX = -0.08;
     headRotY = -s * 0.06;

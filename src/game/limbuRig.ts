@@ -713,8 +713,8 @@ export function updateLimbuRigPose(
     const angle = opts.strideAngle ?? time * 8.2;
     const s = Math.sin(angle);
     const c = Math.cos(angle);
-    torsoY = Math.abs(s) * 0.055;
-    torsoRotX = 0.13;
+    torsoY = Math.abs(s) * 0.039;
+    torsoRotX = 0.09;
     torsoRotY = s * 0.08;
     headRotX = -0.06;
     headRotY = -s * 0.05;
@@ -891,7 +891,7 @@ export function updateLimbuRigPose(
     torsoRotX -= 0.22;
   }
 
-  const k = dt > 0 ? 14 : 1000;
+  const k = dt > 0 ? (isAttack || isMine ? 23 : 15) : 1000;
   const safeDt = Math.max(dt, 0.001);
   refs.torsoGroup.position.y = THREE.MathUtils.damp(refs.torsoGroup.position.y, torsoY, k, safeDt);
   refs.torsoGroup.rotation.x = THREE.MathUtils.damp(refs.torsoGroup.rotation.x, torsoRotX, k, safeDt);

@@ -87,9 +87,9 @@ export class ModelLibrary {
     if (existing) return existing;
     // Reuse a tiny procedural albedo/height pair across all assets of each surface type.
     // Explicit art textures (for example the citadel masonry and roof tiles) take precedence.
-    const surface: SurfaceKind | undefined = /monsterSkin|dragScale/i.test(key) ? 'scales'
+    const surface: SurfaceKind | undefined = /dragScale/i.test(key) ? 'scales'
       : /monsterFur/i.test(key) ? 'fur'
-      : /monsterLeather|monsterBone/i.test(key) ? 'leather'
+      : /monsterSkin|monsterLeather|monsterBone/i.test(key) ? 'leather'
       : /trunk|rootFlare/i.test(key) ? 'bark'
       : /leaf|pine|bush|wheat|cactus/i.test(key) ? 'foliage'
       : /stone|rock|plinth|brick|terra|stucco/i.test(key) ? 'stone'
@@ -106,7 +106,7 @@ export class ModelLibrary {
       }
       relief = this.texCache.get(bumpKey);
       opts = { ...opts, map: this.texCache.get(colorKey), bumpMap: this.surfaceDetail ? relief : null,
-        bumpScale: surface === 'metal' ? 0.016 : surface === 'foliage' ? 0.045 : 0.075 };
+        bumpScale: surface === 'metal' ? 0.016 : surface === 'foliage' ? 0.028 : surface === 'leather' || surface === 'fur' ? 0.025 : 0.055 };
     }
     const mat = new THREE.MeshStandardMaterial(opts);
     if (relief) this.surfaceBumps.set(mat, relief);
