@@ -495,7 +495,7 @@ export class RealmEngine {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.86;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -4126,10 +4126,14 @@ export class RealmEngine {
     (this.scene.background as THREE.Color).setHex(m.sky);
     (this.scene.fog as THREE.Fog).color.setHex(m.fog);
     this.sunLight.color.setHex(m.sunCol);
-    this.sunLight.intensity = m.sunInt;
+    // Keep highlights in range and preserve the painted material colors instead of bleaching them.
+    this.sunLight.intensity = m.sunInt * 0.82;
+    this.scene.environmentIntensity = m.id === 'day' ? 0.52 : m.id === 'dusk' ? 0.38 : 0.24;
+    this.renderer.toneMappingExposure = m.id === 'day' ? 0.86 : 0.94;
+    this.rimLight.intensity = m.id === 'night' ? 0.12 : 0.24;
     this.hemiLight.color.setHex(m.hemiSky);
     this.hemiLight.groundColor.setHex(m.hemiGround);
-    this.hemiLight.intensity = m.hemiInt;
+    this.hemiLight.intensity = m.hemiInt * 0.75;
     for (const entry of this.models.glowing) {
       entry.mat.emissiveIntensity = entry.base * m.emissiveBoost;
     }
@@ -4238,7 +4242,14 @@ export class RealmEngine {
     const cit = this.buildings.find((b) => !b.isEnemy && b.type === 'citadel');
     const fx = cit ? cit.x : HOME_X + 0.5;
     const fz = cit ? cit.z : HOME_Y + 0.5;
-    this.addFloatText(fx, 3.6, fz, `${reason}: ${formatBundle(bundle)}`, '#f7d272');
+    if (this.viewMode === 'kingdom') {
+      const castle = this.getLandmarkWorldPos('castle');
+      this.spawnBurst(castle.x, 2.2, castle.z, 0xf7d272, 18, 'kingdom');
+      this.addFloatText(castle.x, 3.6, castle.z, `${reason}: ${formatBundle(bundle)}`, '#f7d272');
+    } else {
+      this.spawnBurst(fx, 1.8, fz, 0xf7d272, 18);
+      this.addFloatText(fx, 3.6, fz, `${reason}: ${formatBundle(bundle)}`, '#f7d272');
+    }
     sfx.coin();
     this.scheduleSave();
     this.emitSnapshot();
@@ -4337,6 +4348,13 @@ export class RealmEngine {
     this.summonsDone++;
     this.lastSummonText = summaryText;
     if (typeof nextFreeAt === 'number') this.nextFreeSummonAt = nextFreeAt;
+    if (this.viewMode === 'kingdom') {
+      const summonHouse = this.getLandmarkWorldPos('summon_house');
+      this.spawnBurst(summonHouse.x, 1.8, summonHouse.z, 0xf7d06b, 18, 'kingdom');
+    } else {
+      const home = this.getPrimaryCitadelPos();
+      this.spawnBurst(home.x, 1.8, home.z, 0xf7d06b, 18);
+    }
     this.scheduleSave();
     this.emitSnapshot();
   }
@@ -5385,6 +5403,7 @@ export class RealmEngine {
     );
     _targetVec.copy(this.camTarget);
     this.camera.lookAt(_targetVec);
+    this.camera.updateMatrixWorld(); // Anchor labels/reticles to the current camera, not the previous frame.
 
     const tm = TIME_MODES[this.timeModeIdx];
     this.sunLight.position.set(this.camTarget.x + tm.sunPos[0], tm.sunPos[1], this.camTarget.z + tm.sunPos[2]);
@@ -5392,6 +5411,14 @@ export class RealmEngine {
     this.sunLight.target.updateMatrixWorld();
 
     const inKingdom = this.viewMode === 'kingdom';
+    // Far haze frames the landscape, rather than veiling the playable courtyard as the player zooms.
+    // Keep fog in the distance at every camera zoom and preserve the lower-quality horizon budget.
+    if (this.scene.fog instanceof THREE.Fog) {
+      const fogNear = this.camDist + (inKingdom ? 25 : 22);
+      const hazeRange = this.isSoftwareGl || this.graphicsQuality === 'low' ? 54 : this.graphicsQuality === 'medium' ? 74 : 90;
+      this.scene.fog.near = fogNear;
+      this.scene.fog.far = fogNear + hazeRange;
+    }
     this.worldGroup.visible = !inKingdom;
     this.resourceGroup.visible = !inKingdom;
     this.landmarkGroup.visible = !inKingdom;
