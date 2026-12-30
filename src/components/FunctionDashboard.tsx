@@ -1,3 +1,6 @@
+import type { DashboardState } from '../game/dashboardSystems';
+import { KingdomBuildingArt } from './KingdomBuildingArt';
+import { FantasyIcon, FantasyIconName } from './FantasyIcon';
 import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -38,6 +41,7 @@ import { BuildingModalId } from './KingdomPanel';
 
 interface FunctionDashboardProps {
   snap: GameSnapshot;
+  dash?: DashboardState;
   engine: RealmEngine;
   initialTab?: 'functions' | 'compass' | 'timers' | 'quests';
   onOpenTroopPreview?: (troop: TroopType) => void;
@@ -71,7 +75,7 @@ function getLandmarkIcon(id: KingdomLandmarkId) {
   }
 }
 
-export function FunctionDashboard({ snap, engine, initialTab = 'functions', onOpenTroopPreview, onOpenModal, onClose }: FunctionDashboardProps) {
+export function FunctionDashboard({ snap, dash, engine, initialTab = 'functions', onOpenTroopPreview, onOpenModal, onClose }: FunctionDashboardProps) {
   const [tab, setTab] = useState<'functions' | 'compass' | 'timers' | 'quests'>(initialTab);
   const [originId, setOriginId] = useState<KingdomLandmarkId>('castle');
   const [now, setNow] = useState(() => Date.now());
@@ -103,11 +107,12 @@ export function FunctionDashboard({ snap, engine, initialTab = 'functions', onOp
           : `Lv.${snap.citadelLevel} · ${snap.castleRotationDeg}° · ${snap.troopCount}/${snap.garrisonCapacity}`;
       }
       case 'research_lab': {
+        if(dash) return `Lv.${dash.researchLabLevel} · ${Object.values(dash.techLevels).reduce((a,b)=>a+b,0)} Tech Lv`;
         const sum = k.research.infantry + k.research.archer + k.research.cavalry + k.research.harvest;
         return `${sum}/20 Tech Lv`;
       }
       case 'summon_house':
-        return now >= k.nextFreeSummonAt ? 'Free Pull Ready' : `Pull in ${fmtSecs(k.nextFreeSummonAt - now)}`;
+        return `${dash?'Lv.'+dash.summonHouseLevel+' · ':''}${now >= k.nextFreeSummonAt ? 'Free Pull Ready' : `Pull in ${fmtSecs(k.nextFreeSummonAt - now)}`}`;
       case 'hospital':
         return `${k.woundedTotal}/${k.hospitalCap} Wounded`;
       case 'alliance_hall':
@@ -119,7 +124,7 @@ export function FunctionDashboard({ snap, engine, initialTab = 'functions', onOp
       case 'fountain':
         return 'Spring Flowing';
       case 'storage_house':
-        return `Vault +${k.vaultBonus} G`;
+        return `${dash?'Lv.'+dash.storageLevel+' · ':''}Vault +${k.vaultBonus} G`;
       case 'caravan_shop':
         return 'Carvern Shop Open';
       case 'bell_tower':
@@ -146,15 +151,15 @@ export function FunctionDashboard({ snap, engine, initialTab = 'functions', onOp
   const isFull = snap.troopCount >= snap.garrisonCapacity;
 
   return (
-    <div className="fixed right-3 top-[64px] bottom-[68px] sm:bottom-3 z-30 w-[348px] max-w-[calc(100vw-24px)] hud-surface rounded-xl flex flex-col overflow-hidden">
+    <div className="royal-court-panel fixed right-3 top-[64px] bottom-[68px] z-30 w-[408px] max-w-[calc(100vw-24px)] hud-surface rounded-xl flex flex-col overflow-hidden">
       {/* Header */}
       <div className="ornate-panel-header px-3 py-2.5 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="font-display text-sm font-semibold text-[#ffe49c] leading-tight truncate">
-            Function Dashboard
+            Royal Court
           </h2>
           <p className="text-[10px] text-[#c8b08a] truncate">
-            Non-production buildings · Castle {snap.castleRotationDeg}° · Compass km
+            Building management · Castle {snap.castleRotationDeg}°
           </p>
         </div>
         <button
@@ -204,25 +209,74 @@ export function FunctionDashboard({ snap, engine, initialTab = 'functions', onOp
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {([
-                    ['profile', 'Profile'],
-                    ['research', 'Research'],
-                    ['storage', 'Storage'],
-                    ['shop', 'Carvern Shop'],
-                    ['summon', 'Summon'],
-                    ['barracks', 'Barracks'],
-                  ] as const).map(([id, label]) => (
+                    ['profile', 'Profile', 'kingdom'],
+                    ['research', 'Research', 'research'],
+                    ['storage', 'Storage', 'storage'],
+                    ['shop', 'Carvern Shop', 'trading'],
+                    ['summon', 'Summon', 'gift'],
+                    ['barracks', 'Barracks', 'troops'],
+                  ] as const).map(([id, label, icon]) => (
                     <button
                       key={id}
                       type="button"
                       onClick={() => onOpenModal(id)}
-                      className="ornate-btn px-1.5 py-1.5 rounded text-[10px] font-bold text-[#ffe49c] cursor-pointer whitespace-nowrap truncate"
+                      className="royal-launch ornate-btn px-1.5 py-1.5 rounded text-[10px] font-bold text-[#ffe49c] cursor-pointer whitespace-nowrap truncate"
                     >
-                      {label}
+                      <FantasyIcon name={icon} size={24}/><span>{label}</span>
                     </button>
                   ))}
                 </div>
               </div>
             )}
+
+            {/* All Non-Production Functional Buildings */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[10px] text-[#c8b08a] px-0.5">
+                <span>Functional Buildings ({KINGDOM_LANDMARKS.length})</span>
+                <span>Production excluded</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+              {KINGDOM_LANDMARKS.map((l) => {
+                const castle = KINGDOM_LANDMARKS[0];
+                const worldDelta = kingdomLocalToWorld(l.x - castle.x, l.z - castle.z);
+                const fromCastle =
+                  l.id === 'castle'
+                    ? { bearingDeg: 0, cardinal: 'HOME', km: 0, label: '0.00 km' }
+                    : getCompassInfo(worldDelta.x, worldDelta.z, COURTYARD_UNIT_KM);
+                return (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => {
+                      if (l.id === 'main_gate') {
+                        engine.toggleViewMode();
+                        onClose();
+                      } else if (onOpenModal && l.id === 'research_lab') {
+                        onOpenModal('research');
+                      } else if (onOpenModal && l.id === 'storage_house') {
+                        onOpenModal('storage');
+                      } else if (onOpenModal && l.id === 'caravan_shop') {
+                        onOpenModal('shop');
+                      } else if (onOpenModal && l.id === 'summon_house') {
+                        onOpenModal('summon');
+                      } else {
+                        engine.focusKingdomLandmark(l.id);
+                        onClose();
+                      }
+                    }}
+                    className="royal-building-card ornate-btn rounded-lg text-left cursor-pointer overflow-hidden min-w-0"
+                  >
+                    <KingdomBuildingArt id={l.id} compact className="h-[92px]"/>
+                    <div className="p-2 min-w-0 flex flex-col gap-1">
+                      <span className="font-display text-[11px] font-bold text-[#ffe4ab] leading-tight">{l.name}</span>
+                      <span className="text-[10px] text-[#c6d8cc] font-mono-num leading-tight">{getStatusText(l.id)}</span>
+                      <span className="text-[9px] font-mono-num text-[#d9bb84]">{l.id==='castle'?`${snap.castleRotationDeg}°`:fromCastle.label} <span aria-hidden="true">›</span></span>
+                    </div>
+                  </button>
+                );
+              })}
+              </div>
+            </div>
 
             {/* Quick Timed Troop Training */}
             <div className="ornate-card rounded-lg p-2.5 flex flex-col gap-2">
@@ -313,58 +367,6 @@ export function FunctionDashboard({ snap, engine, initialTab = 'functions', onOp
               )}
             </div>
 
-            {/* All Non-Production Functional Buildings */}
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between text-[10px] text-[#c8b08a] px-0.5">
-                <span>Functional Buildings ({KINGDOM_LANDMARKS.length})</span>
-                <span>Production excluded</span>
-              </div>
-              {KINGDOM_LANDMARKS.map((l) => {
-                const castle = KINGDOM_LANDMARKS[0];
-                const worldDelta = kingdomLocalToWorld(l.x - castle.x, l.z - castle.z);
-                const fromCastle =
-                  l.id === 'castle'
-                    ? { bearingDeg: 0, cardinal: 'HOME', km: 0, label: '0.00 km' }
-                    : getCompassInfo(worldDelta.x, worldDelta.z, COURTYARD_UNIT_KM);
-                return (
-                  <button
-                    key={l.id}
-                    type="button"
-                    onClick={() => {
-                      if (l.id === 'main_gate') {
-                        engine.toggleViewMode();
-                      } else if (onOpenModal && l.id === 'research_lab') {
-                        onOpenModal('research');
-                      } else if (onOpenModal && l.id === 'storage_house') {
-                        onOpenModal('storage');
-                      } else if (onOpenModal && l.id === 'caravan_shop') {
-                        onOpenModal('shop');
-                      } else if (onOpenModal && l.id === 'summon_house') {
-                        onOpenModal('summon');
-                      } else {
-                        engine.focusKingdomLandmark(l.id);
-                      }
-                    }}
-                    className="ornate-btn w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {getLandmarkIcon(l.id)}
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold text-[#f7ebd1] truncate">
-                          {l.name}
-                        </div>
-                        <div className="text-[10px] text-[#c8b08a] font-mono-num truncate">
-                          {getStatusText(l.id)}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="text-[10px] font-mono-num text-[#f7d272] whitespace-nowrap shrink-0">
-                      {l.id === 'castle' ? `${snap.castleRotationDeg}°` : fromCastle.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
           </>
         )}
 

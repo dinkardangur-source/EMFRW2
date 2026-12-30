@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { animateWaveFlags, ModelLibrary, WaveFlagEntry } from './models';
+import { createHighlandTerrain, createHighlandForest, highlandHeight } from './himalayanLandscape';
+import { GroundingShadows } from './groundingShadows';
 import {
   CASTLE_ROTATION_RAD,
   KINGDOM_LANDMARKS,
@@ -67,6 +69,8 @@ interface CourtyardCart {
 export class KingdomScene {
   readonly group = new THREE.Group();
   private courtyardGroup = new THREE.Group();
+  private contactShadows!: GroundingShadows;
+  private forestInstances: THREE.InstancedMesh[] = [];
   private models: ModelLibrary;
   private texturesToDispose: THREE.Texture[] = [];
   private geosToDispose: THREE.BufferGeometry[] = [];
@@ -121,6 +125,9 @@ export class KingdomScene {
     this.group.add(this.courtyardGroup);
     this.buildMaterials(maxAnisotropy);
     this.buildGroundAndHills();
+    this.contactShadows = new GroundingShadows(32);
+    this.contactShadows.setAnchors(KINGDOM_LANDMARKS.map(l => ({x:l.x,z:l.z,rx:l.hitRadius*1.25,rz:l.hitRadius*1.20,y:.022})));
+    this.courtyardGroup.add(this.contactShadows.mesh);
     this.buildBorderWallAndBastions();
     this.buildMainGate();
     this.buildCentralCastle();
@@ -358,7 +365,7 @@ export class KingdomScene {
       metalness: 0.08,
     }));
 
-    const blueT = this.buildRoofTileTextures('#215eb5', '#103166', '#4c94e8', maxAnisotropy);
+    const blueT = this.buildRoofTileTextures('#3d5663', '#233640', '#80949a', maxAnisotropy);
     this.blueTileMat = this.trackMat(new THREE.MeshStandardMaterial({
       map: blueT.color,
       bumpMap: blueT.bump,
@@ -368,7 +375,7 @@ export class KingdomScene {
       side: THREE.DoubleSide,
     }));
 
-    const terraT = this.buildRoofTileTextures('#c6462e', '#6f2014', '#e87a52', maxAnisotropy);
+    const terraT = this.buildRoofTileTextures('#9e5537', '#512a20', '#c68660', maxAnisotropy);
     this.terraTileMat = this.trackMat(new THREE.MeshStandardMaterial({
       map: terraT.color,
       bumpMap: terraT.bump,
@@ -378,7 +385,7 @@ export class KingdomScene {
       side: THREE.DoubleSide,
     }));
 
-    const crimT = this.buildRoofTileTextures('#a8263b', '#580e1c', '#dc4e68', maxAnisotropy);
+    const crimT = this.buildRoofTileTextures('#934638', '#50291d', '#c37750', maxAnisotropy);
     this.crimsonTileMat = this.trackMat(new THREE.MeshStandardMaterial({
       map: crimT.color,
       bumpMap: crimT.bump,
@@ -409,9 +416,9 @@ export class KingdomScene {
       roughness: 0.15,
       metalness: 0.2,
     });
-    this.goldMatShared = this.models.stdMat('kGold', { color: 0xf2c852, metalness: 0.86, roughness: 0.22 });
+    this.goldMatShared = this.models.stdMat('kGold', { color: 0xc4a16b, metalness: 0.75, roughness: 0.36 });
     this.timberDarkMat = this.models.stdMat('kWoodDark', { color: 0x5c361e, roughness: 0.86, metalness: 0.04 });
-    this.crimsonWoodMat = this.models.stdMat('kLacquerRed', { color: 0x992323, roughness: 0.48, metalness: 0.1 });
+    this.crimsonWoodMat = this.models.stdMat('kLacquerRed', { color: 0x784332, roughness: 0.79, metalness: 0.04 });
   }
 
   private makeTiledWallMaterial(repeatX: number, repeatY: number): THREE.MeshStandardMaterial {
@@ -1039,16 +1046,14 @@ export class KingdomScene {
   }
 
   private buildGroundAndHills(): void {
-    // Lush mottled emerald highland meadow extending seamlessly past the walls into horizon fog
-    const meadowTex = this.buildMeadowTexture(4);
-    const valley = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(200, 200)),
-      this.trackMat(new THREE.MeshStandardMaterial({ map: meadowTex, roughness: 0.95, metalness: 0.02 })),
-    );
-    valley.rotation.x = -Math.PI / 2;
-    valley.position.y = -0.14;
-    valley.receiveShadow = true;
-    this.group.add(valley);
+    // One smooth, textured height field replaces the cone-shaped hills and flat ground.
+    const terrain = createHighlandTerrain();
+    this.trackGeo(terrain.mesh.geometry);this.trackMat(terrain.mesh.material as THREE.Material);
+    this.texturesToDispose.push(terrain.texture,terrain.bump);
+    this.group.add(terrain.mesh);
+    const forest = createHighlandForest();
+    this.forestInstances = forest.meshes;
+    this.group.add(forest.group);
 
     // Cobblestone courtyard interior floor expanded for spacious gaps between all buildings (45.6 × 36.0)
     const cobbleTex = this.buildCourtyardCobbleTexture(6);
@@ -1116,7 +1121,8 @@ export class KingdomScene {
     this.courtyardGroup.add(causeway);
 
     // Courtyard ornamental grass lawn beds framing the spacious 20 plot slots
-    const grassMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x528d3e, roughness: 0.94 }));
+    const lawnTex = this.buildMeadowTexture(4); lawnTex.repeat.set(2.5,8);
+    const grassMat = this.trackMat(new THREE.MeshStandardMaterial({ map:lawnTex,color:0x9da783, roughness:0.97 }));
     for (const sx of [-17.7, 17.7]) {
       const wingLawn = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(8.2, 28.6)), grassMat);
       wingLawn.rotation.x = -Math.PI / 2;
@@ -1171,19 +1177,6 @@ export class KingdomScene {
       this.courtyardGroup.add(bed);
     });
 
-    // Distant sculpted hills framing the valley safely beyond the rotated 45° expanded fortress radius
-    const hillMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x3f6e34, roughness: 0.95, flatShading: true }));
-    const hillCoords: Array<[number, number, number, number]> = [
-      [-52, -40, 16, 8.2], [-12, -56, 20, 10.2], [28, -52, 18, 9.0], [54, -34, 15, 7.4],
-      [-60, 0, 15, 7.0], [60, 8, 15, 7.2], [-50, 42, 14, 6.2], [50, 44, 14, 6.4],
-    ];
-    for (const [hx, hz, rad, hh] of hillCoords) {
-      const hill = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(rad, hh, 7)), hillMat);
-      hill.position.set(hx, hh * 0.42 - 0.6, hz);
-      hill.rotation.y = hx * 0.17;
-      this.group.add(hill);
-    }
-
     // Lush mixed outer forest framing the expanded fortress walls cleanly outside corner bastions
     const forestTrees: Array<[number, number, 'pine' | 'oak', number]> = [
       [-34, -27, 'pine', 1.45], [-40, -17, 'oak', 1.55], [-38, -5, 'pine', 1.65], [-42, 5, 'oak', 1.5],
@@ -1196,7 +1189,7 @@ export class KingdomScene {
     ];
     for (const [tx, tz, kind, sc] of forestTrees) {
       const tr = this.models.createResourceMesh(kind);
-      tr.position.set(tx, -0.12, tz);
+      tr.position.set(tx, highlandHeight(tx,tz), tz);
       tr.scale.setScalar(sc);
       this.group.add(tr);
     }
@@ -1208,7 +1201,7 @@ export class KingdomScene {
     ];
     for (const [rx, rz, rs] of rockCoords) {
       const b = this.createBoulder(rs);
-      b.position.set(rx, -0.12, rz);
+      b.position.set(rx, highlandHeight(rx,rz), rz);
       b.rotation.y = rx * 0.41;
       this.group.add(b);
     }
@@ -1217,7 +1210,7 @@ export class KingdomScene {
     ];
     for (const [sx, sz] of stumpCoords) {
       const st = this.createTreeStump(1.0);
-      st.position.set(sx, -0.12, sz);
+      st.position.set(sx, highlandHeight(sx,sz), sz);
       this.group.add(st);
     }
   }
@@ -3523,6 +3516,8 @@ export class KingdomScene {
   }
 
   dispose(): void {
+    this.contactShadows?.dispose();
+    for(const mesh of this.forestInstances){mesh.geometry.dispose();(mesh.material as THREE.Material).dispose();mesh.dispose();}
     for (const g of this.geosToDispose) g.dispose();
     for (const m of this.matsToDispose) m.dispose();
     for (const t of this.texturesToDispose) t.dispose();

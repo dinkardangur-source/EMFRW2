@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 export type MagarAnimState = 'idle' | 'walk' | 'attack' | 'mine';
 
@@ -50,6 +51,7 @@ export interface MagarPoseUpdateOptions {
   enableSlashVfx?: boolean;
   /** Override recoil tilt when taking a hit. */
   recoil?: boolean;
+  contactFrame?: boolean;
 }
 
 export interface MagarPoseResult {
@@ -733,7 +735,7 @@ export function buildMagarInfantryRig(opts: MagarRigOptions = {}): MagarRigRefs 
   shirtChest.position.y = 0.625;
 
   // Charcoal waistcoat sides/back wrapping shirt
-  const vestBack = new THREE.Mesh(new THREE.BoxGeometry(0.296, 0.29, 0.095), vestMat);
+  const vestBack = new THREE.Mesh(new RoundedBoxGeometry(.296,.29,.095,1,.014), vestMat);
   vestBack.position.set(0, 0.625, -0.056);
   const vestLeft = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.285, 0.14), vestMat);
   vestLeft.position.set(-0.104, 0.625, 0.038);
@@ -802,15 +804,15 @@ export function buildMagarInfantryRig(opts: MagarRigOptions = {}): MagarRigRefs 
 
   // Sculpted head with painted face texture on front (+Z) face
   const headMats = [skinMat, skinMat, hairMat, skinMat, faceMat, hairMat];
-  const headBox = new THREE.Mesh(new THREE.BoxGeometry(0.185, 0.205, 0.185), headMats);
+  const headBox = new THREE.Mesh(new RoundedBoxGeometry(0.185,0.205,0.185,2,.034), headMats);
   headBox.position.y = 0.125;
 
   // Subtle nose bridge geometry
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.048, 0.028), skinMat);
+  const nose = new THREE.Mesh(new RoundedBoxGeometry(.028,.048,.028,1,.011), skinMat);
   nose.position.set(0, 0.115, 0.098);
 
   // Ears
-  const earL = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.058, 0.04), skinMat);
+  const earL = new THREE.Mesh(new RoundedBoxGeometry(.026,.058,.04,1,.012), skinMat);
   earL.position.set(-0.1, 0.125, -0.005);
   const earR = earL.clone();
   earR.position.x = 0.1;
@@ -829,7 +831,7 @@ export function buildMagarInfantryRig(opts: MagarRigOptions = {}): MagarRigRefs 
   topiCrown.position.set(0, 0.246, -0.008);
   topiCrown.rotation.x = -0.14;
   // Slightly creased top peak
-  const topiRidge = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.034, 0.16), topiMat);
+  const topiRidge = new THREE.Mesh(new RoundedBoxGeometry(.112,.034,.16,1,.011), topiMat);
   topiRidge.position.set(0, 0.302, -0.022);
   topiRidge.rotation.x = -0.14;
 
@@ -1041,7 +1043,7 @@ export function updateMagarRigPose(
   dt: number,
   opts: MagarPoseUpdateOptions = {},
 ): MagarPoseResult {
-  const dampSpeed = 14;
+  const dampSpeed = state === 'attack' || state === 'mine' ? 23 : 15;
   const isMine = state === 'mine';
   const isAttack = state === 'attack';
   const isWalk = state === 'walk';
@@ -1101,8 +1103,8 @@ export function updateMagarRigPose(
     const liftL = Math.max(0, c);
     const liftR = Math.max(0, -c);
 
-    torsoY = Math.abs(s) * 0.058;
-    torsoRotX = 0.15;
+    torsoY = Math.abs(s) * 0.042;
+    torsoRotX = 0.10;
     torsoRotY = s * 0.1;
     headRotX = -0.08;
     headRotY = -s * 0.06;
@@ -1333,7 +1335,7 @@ export function updateMagarRigPose(
   }
 
   // Smooth damping across all articulated joints
-  const k = dt > 0 ? dampSpeed : 1000;
+  const k = dt > 0 && !opts.contactFrame ? dampSpeed : 100000;
   refs.torsoGroup.position.y = THREE.MathUtils.damp(refs.torsoGroup.position.y, torsoY, k, Math.max(dt, 0.001));
   refs.torsoGroup.position.z = THREE.MathUtils.damp(refs.torsoGroup.position.z, torsoZ, k, Math.max(dt, 0.001));
   refs.torsoGroup.rotation.x = THREE.MathUtils.damp(refs.torsoGroup.rotation.x, torsoRotX, k, Math.max(dt, 0.001));

@@ -87,7 +87,7 @@ export function BarracksModal({
   const garrisonFull = snap.troopCount >= snap.garrisonCapacity;
 
   return (
-    <OrnateModalShell title="Barracks" maxWidthClass="max-w-[1100px]" onClose={onClose}>
+    <OrnateModalShell title="Barracks" subtitle="Royal army · train Magar, Limbu and Thakuri troops" accent="crimson" maxWidthClass="max-w-[1100px]" onClose={onClose}>
       <div className="flex flex-col gap-3">
         <div className="grid grid-cols-1 lg:grid-cols-[225px_1fr] gap-3">
           {/* LEFT: Barracks Info, Training Queue, Stats & Upgrade */}

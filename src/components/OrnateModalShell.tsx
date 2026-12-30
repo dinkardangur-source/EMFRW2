@@ -50,7 +50,7 @@ export function OrnateModalShell({
       aria-label={title}
     >
       <div
-        className={`relative w-full ${maxWidthClass} max-h-[94dvh] flex flex-col rounded-xl bg-gradient-to-b from-[#2c1c11] via-[#1d120b] to-[#130c07] border-2 border-[#e3b24e] shadow-[0_0_0_2px_rgba(24,14,8,0.95),0_0_0_4px_rgba(214,162,68,0.38),0_24px_60px_rgba(0,0,0,0.82)]`}
+        className={`royal-modal royal-modal-${accent} relative w-full ${maxWidthClass} max-h-[94dvh] flex flex-col rounded-xl bg-gradient-to-b from-[#2c1c11] via-[#1d120b] to-[#130c07] border-2 border-[#e3b24e] shadow-[0_0_0_2px_rgba(24,14,8,0.95),0_0_0_4px_rgba(214,162,68,0.38),0_24px_60px_rgba(0,0,0,0.82)]`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Pagoda crest ornament centered along the top edge (auto-hides on short landscape screens) */}
@@ -72,7 +72,7 @@ export function OrnateModalShell({
         <span aria-hidden="true" className="pointer-events-none absolute bottom-1 right-1 w-3.5 h-3.5 border-b-2 border-r-2 border-[#ffe49c]/80 rounded-br-sm" />
 
         {/* Crowned Header Banner */}
-        <div className="relative flex items-center justify-center px-11 pt-2 pb-1.5 [@media(max-height:520px)]:pt-1.5 [@media(max-height:520px)]:pb-1 border-b border-[#d6a244]/45 bg-gradient-to-b from-[#3d2514] to-[#24150c] rounded-t-[10px]">
+        <div className="royal-modal-header relative flex items-center justify-center px-11 pt-2 pb-1.5 [@media(max-height:520px)]:pt-1.5 [@media(max-height:520px)]:pb-1 border-b border-[#d6a244]/45 bg-gradient-to-b from-[#3d2514] to-[#24150c] rounded-t-[10px]">
           <div className={`px-5 sm:px-8 py-1 rounded-lg bg-gradient-to-b ${bannerGrad} border-2 border-[#f7d272] shadow-[inset_0_1px_0_rgba(255,244,200,0.45),0_4px_12px_rgba(0,0,0,0.55)] text-center`}>
             <h2 className="font-display text-sm sm:text-lg [@media(max-height:520px)]:text-sm font-bold tracking-wide text-[#fff1c7] leading-tight whitespace-nowrap">
               {title}
@@ -95,7 +95,7 @@ export function OrnateModalShell({
         </div>
 
         {/* Scrollable Inner Content */}
-        <div className="flex-1 overflow-y-auto ornate-scroll p-2 sm:p-3 [@media(max-height:520px)]:p-2 min-h-0">
+        <div className="royal-modal-content flex-1 overflow-y-auto ornate-scroll p-2 sm:p-3 [@media(max-height:520px)]:p-2 min-h-0">
           {children}
         </div>
       </div>

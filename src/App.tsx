@@ -1655,6 +1655,9 @@ export default function App() {
             }}
             rewardsReadyCount={rewardsReadyCount}
             rulerName={dash.profile.rulerName}
+            rulerEmblem={dash.profile.avatarEmblem}
+            courtOpen={showDashboard}
+            onOpenCourt={() => { const next=!showDashboard; closeAllOverlays(); setDashboardTab('functions'); setShowDashboard(next); }}
             rulerLevel={rulerLevel}
             vipLevel={vipInfo.current.level}
             totalPower={totalPowerWithGear}
@@ -1677,6 +1680,7 @@ export default function App() {
           {showDashboard && (
             <FunctionDashboard
               snap={snap}
+              dash={dash}
               engine={engineRef.current}
               initialTab={dashboardTab}
               onOpenTroopPreview={(troop) => {
@@ -1752,10 +1756,10 @@ export default function App() {
           {/* Left-Side Compact Vertical Quick Dock: Search, Chat, Bookmarks & Atlas (icon up, text down) */}
           <nav
             aria-label="World utilities"
-            className="fixed z-20 flex flex-col items-stretch gap-1"
+            className="royal-utility-dock fixed z-20 flex flex-col items-stretch gap-1"
             style={{
               left: 'max(8px, env(safe-area-inset-left))',
-              bottom: 'calc(max(6px, env(safe-area-inset-bottom)) + 52px)',
+              bottom: 'calc(max(6px, env(safe-area-inset-bottom)) + 60px)',
             }}
           >
             <button
@@ -1773,7 +1777,7 @@ export default function App() {
               aria-pressed={showSearch}
               title="Search resources, monsters, shrines & Congress (F)"
             >
-              <FantasyIcon name="map" size={18} />
+              <FantasyIcon name="map" size={22} />
               <span className="text-[8.5px] font-bold text-[#ffe49c]">Search</span>
             </button>
 
@@ -1792,7 +1796,7 @@ export default function App() {
               aria-pressed={showChat}
               title="Alliance & World Chat (C)"
             >
-              <FantasyIcon name="alliance" size={18} />
+              <FantasyIcon name="alliance" size={22} />
               <span className="text-[8.5px] font-bold text-[#ffe49c]">Chat</span>
               {!showChat && unreadChat > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#b45309] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-[#fef08a] flex items-center justify-center">
@@ -1840,7 +1844,7 @@ export default function App() {
               aria-pressed={showWorldAtlas}
               title="World Atlas — Shrines (250+ km apart) & Center Congress (M)"
             >
-              <FantasyIcon name="world_map" size={18} />
+              <FantasyIcon name="world_map" size={22} />
               <span className="text-[8.5px] font-bold text-[#ffe49c]">Atlas</span>
             </button>
           </nav>
@@ -1848,7 +1852,7 @@ export default function App() {
           {/* Bottom-right Mainland Dock: Quest, Inventory & Report (compact icon-up, text-down row) */}
           <nav
             aria-label="Quest, Inventory and Report"
-            className="fixed z-20 flex flex-row items-center gap-1 hud-surface rounded-xl px-1.5 py-1"
+            className="royal-dock fixed z-20 flex flex-row items-center gap-1 hud-surface rounded-xl px-1.5 py-1"
             style={{
               right: 'max(8px, env(safe-area-inset-right))',
               bottom: 'max(6px, env(safe-area-inset-bottom))',
@@ -1866,7 +1870,7 @@ export default function App() {
               aria-label="Open Quests"
               title="Quests"
             >
-              <FantasyIcon name="quests" size={18} />
+              <FantasyIcon name="quests" size={22} />
               <span className="text-[8.5px] font-bold text-[#ffe49c]">Quest</span>
               {snap.claimableQuestsCount > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#16a34a] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-white flex items-center justify-center">
@@ -1887,7 +1891,7 @@ export default function App() {
               aria-label="Open Inventory"
               title="Inventory"
             >
-              <Backpack className="w-[17px] h-[17px] text-[#fde68a] drop-shadow-[0_2px_3px_rgba(0,0,0,0.75)] shrink-0" />
+              <FantasyIcon name="storage" size={22} />
               <span className="text-[8.5px] font-bold text-[#ffe49c]">Inventory</span>
             </button>
 
@@ -1903,7 +1907,7 @@ export default function App() {
               aria-label="Open Reports"
               title="Reports & Royal Mail"
             >
-              <FantasyIcon name="mail" size={18} />
+              <FantasyIcon name="mail" size={22} />
               <span className="text-[8.5px] font-bold text-[#ffe49c]">Report</span>
               {unreadMailCount > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#0284c7] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-white flex items-center justify-center">

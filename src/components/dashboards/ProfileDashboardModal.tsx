@@ -53,6 +53,8 @@ import {
 import { MailCategory, MailItem, formatBundle } from '../../game/kingdomSystems';
 import { GameSnapshot, formatCost } from '../../game/types';
 import { AchievementGlyph, ItemGlyph, PagodaCrest, RulerPortraitCard } from '../DashboardArt';
+import { FantasyIcon, FantasyIconName } from '../FantasyIcon';
+import { RoyalCrest, RoyalEmblem } from '../RoyalCrest';
 import { OrnateModalShell } from '../OrnateModalShell';
 
 export type ProfileTabId = 'profile' | 'vip' | 'quest' | 'inventory' | 'report';
@@ -183,6 +185,7 @@ export function ProfileDashboardModal({
     { id: 'report', label: 'Report', icon: FileText, badge: unreadReports || undefined },
   ];
 
+  const tabIcon:Record<ProfileTabId,FantasyIconName>={profile:'kingdom',vip:'rewards',quest:'quests',inventory:'storage',report:'mail'};
   const ownedItems = Object.entries(dash.inventory)
     .filter(([, count]) => count > 0)
     .map(([id, count]) => ({ def: INVENTORY_CATALOG[id], count }))
@@ -201,8 +204,8 @@ export function ProfileDashboardModal({
   };
 
   return (
-    <OrnateModalShell title="Profile" maxWidthClass="max-w-[1060px]" onClose={onClose}>
-      <div className="grid grid-cols-1 md:grid-cols-[84px_1fr] gap-3">
+    <OrnateModalShell title="Profile" subtitle="Royal court · ruler records and realm management" accent="gold" maxWidthClass="max-w-[1060px]" onClose={onClose}>
+      <div className="grid grid-cols-1 md:grid-cols-[96px_1fr] gap-3">
         {/* LEFT VERTICAL ICON RAIL (horizontal on mobile!) */}
         <div className="flex md:flex-col gap-1.5 overflow-x-auto dock-scroll pb-1 md:pb-0">
           {navItems.map((item) => {
@@ -213,13 +216,14 @@ export function ProfileDashboardModal({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`relative rounded-xl px-2 py-2.5 flex flex-col items-center justify-center gap-1 min-w-[68px] cursor-pointer transition-all shrink-0 ${
+                aria-pressed={active}
+                className={`royal-tab relative rounded-xl px-2 py-2.5 flex flex-col items-center justify-center gap-1 min-w-[68px] cursor-pointer transition-all shrink-0 ${
                   active
                     ? 'bg-gradient-to-b from-[#9c6f20] to-[#5d3d0c] border-2 border-[#ffe49c] text-[#fff6d6]'
                     : 'ornate-btn text-[#d9c19c]'
                 }`}
               >
-                <Icon className="w-5 h-5" />
+                <FantasyIcon name={tabIcon[item.id]} size={27} />
                 <span className="text-[10.5px] font-bold">{item.label}</span>
                 {item.badge && item.badge > 0 && (
                   <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#dc2626] border border-[#ffe49c] text-[9.5px] font-mono-num font-bold text-white flex items-center justify-center">
@@ -235,16 +239,17 @@ export function ProfileDashboardModal({
         <div className="min-w-0">
           {tab === 'profile' && (
             <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-3">
-              {/* Ruler Portrait & Personal Info */}
+              {/* Ruler Portrait & Royal Register */}
               <div className="flex flex-col gap-2.5">
                 <RulerPortraitCard
                   emblem={dash.profile.avatarEmblem}
                   allianceName={dash.profile.allianceName}
+                  rulerName={dash.profile.rulerName} kingdomName={dash.profile.kingdomName} level={rulerLv}
                 />
 
-                <div className="rounded-xl bg-gradient-to-b from-[#efe0be] to-[#d9c293] border-2 border-[#c8963e] p-2.5 text-[#2b1a0c]">
+                <div className="royal-parchment rounded-xl border-2 border-[#c8963e] p-2.5 text-[#2b1a0c]">
                   <div className="font-display text-xs font-bold text-center border-b border-[#b07d32]/40 pb-1 mb-2">
-                    Personal Info
+                    Royal Register
                   </div>
                   {!editing ? (
                     <div className="flex flex-col gap-1 text-[11px]">
@@ -304,6 +309,10 @@ export function ProfileDashboardModal({
                           className="rounded border border-[#8f6020]/60 bg-white/85 px-2 py-1 text-[#2b1a0c] select-text"
                         />
                       </div>
+                      <div className="mt-1 text-[10px] font-bold uppercase tracking-wide">Choose your royal crest</div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(['crown','khukuri','lotus','snowlion'] as RoyalEmblem[]).map(emblem=><button key={emblem} type="button" aria-label={`Set ${emblem} crest`} aria-pressed={draft.avatarEmblem===emblem} onClick={()=>setDraft({...draft,avatarEmblem:emblem})} className={`rounded p-1 border ${draft.avatarEmblem===emblem?'border-[#81501f] bg-[#c6a367]':'border-[#a8803d]/35'}`}><RoyalCrest emblem={emblem} size={30}/></button>)}
+                      </div>
                       <div className="flex gap-1 pt-0.5">
                         <button
                           type="submit"
@@ -348,21 +357,18 @@ export function ProfileDashboardModal({
                     <div className="text-xs text-[#e5cfa8] flex flex-col gap-1">
                       <div>Alliance: <span className="font-bold text-[#93c5fd]">{dash.profile.allianceName}</span></div>
                       <div>Kingdom: <span className="font-bold text-[#f7d272]">{dash.profile.kingdomName}</span></div>
-                      <div className="flex items-center gap-2">
-                        <span>Level:</span>
-                        <span className="font-mono-num font-bold text-[#ffe49c]">{rulerLv}</span>
-                        <div className="flex-1 h-2 rounded-full bg-[#120b07] border border-[#d6a244]/35 overflow-hidden">
-                          <div className="h-full bg-[#facc15]" style={{ width: `${Math.min(100, (totalPower % 1000) / 10)}%` }} />
+                      <div className="royal-power mt-2">
+                        <span className="royal-kicker">KINGDOM POWER</span>
+                        <strong className="font-mono-num text-2xl text-[#ffe4ac]">{totalPower.toLocaleString()}</strong>
+                        <div className="grid grid-cols-3 gap-1 text-center">
+                          {[['Ruler Lv.',rulerLv],['Victories',snap.kills],['Research',researchTotal]].map(([label,value])=><div className="royal-stat" key={label}><strong>{value}</strong><span>{label}</span></div>)}
                         </div>
-                      </div>
-                      <div className="font-mono-num text-sm font-bold text-[#ffe49c]">
-                        Power: {totalPower.toLocaleString()}
                       </div>
                     </div>
                   </div>
 
                   {/* VIP Card */}
-                  <div className="rounded-xl border-2 border-[#c084fc] bg-gradient-to-b from-[#4c1d95] via-[#311068] to-[#1a0938] p-3 flex flex-col items-center justify-between text-center gap-1.5">
+                  <div className="royal-vip rounded-xl border-2 border-[#c084fc] bg-gradient-to-b from-[#4c1d95] via-[#311068] to-[#1a0938] p-3 flex flex-col items-center justify-between text-center gap-1.5">
                     <div className="flex items-center gap-2">
                       <div className="w-11 h-11 rounded-xl bg-gradient-to-b from-[#f59e0b] to-[#b45309] border-2 border-[#fef08a] flex flex-col items-center justify-center leading-none">
                         <span className="text-[8px] font-bold text-[#fff8dc]">VIP</span>
@@ -373,6 +379,14 @@ export function ProfileDashboardModal({
                           VIP Level {vipInfo.current.level}
                         </div>
                         <div className="text-[10px] text-[#e9d5ff]">Enjoy more benefits!</div>
+                      </div>
+                    </div>
+                    <div className="royal-vip-stats w-full">
+                      <span className="text-[9px] uppercase tracking-wide text-[#e9d5ff]">{vipInfo.next ? `Next rank · VIP ${vipInfo.next.level}`:'Highest rank'}</span>
+                      <div className="h-2 rounded-full bg-[#150d25] border border-[#c084fc]/50 overflow-hidden"><div className="h-full bg-gradient-to-r from-[#d19b35] to-[#ffe6a1]" style={{width:`${vipInfo.progressPct}%`}}/></div>
+                      <div className="text-[10px] text-[#e9d5ff] font-mono-num">{dash.vipPoints.toLocaleString()}{vipInfo.next?` / ${vipInfo.next.pointsRequired.toLocaleString()}`:''} VIP pts</div>
+                      <div className="grid grid-cols-2 gap-1 mt-1 text-[10px] text-[#f3e6ff]">
+                        <span>+{vipInfo.current.trainingSpeedPct}% training</span><span>+{vipInfo.current.gatherSpeedPct}% gathering</span>
                       </div>
                     </div>
                     <button
@@ -429,7 +443,7 @@ export function ProfileDashboardModal({
 
                 {/* Kingdom Overview + Utility Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-[1.35fr_0.9fr] gap-2.5">
-                  <div className="rounded-xl bg-gradient-to-b from-[#efe0be] to-[#d9c293] border-2 border-[#c8963e] p-2.5 text-[#2b1a0c] flex flex-col gap-2">
+                  <div className="royal-parchment rounded-xl border-2 border-[#c8963e] p-2.5 text-[#2b1a0c] flex flex-col gap-2">
                     <div className="font-display text-xs font-bold text-center border-b border-[#b07d32]/40 pb-1">
                       Kingdom Overview
                     </div>
@@ -437,8 +451,8 @@ export function ProfileDashboardModal({
                       <PagodaCrest variant="ruler" level={kingdomLv} className="w-28 h-20 shrink-0" />
                       <div className="text-[11px] flex flex-col gap-0.5 flex-1 min-w-0">
                         <div>Kingdom Lv. <span className="font-mono-num font-bold">{kingdomLv}</span></div>
-                        <div>Population: <span className="font-mono-num font-bold">{(snap.troopCount * 180 + snap.buildingsCount * 400).toLocaleString()}</span></div>
-                        <div>Territory: <span className="font-mono-num font-bold">{256 + snap.buildingsCount * 12} km²</span></div>
+                        <div>Garrison: <span className="font-mono-num font-bold">{snap.troopCount}/{snap.garrisonCapacity}</span></div>
+                        <div>Open plots: <span className="font-mono-num font-bold">{snap.kingdom.unlockedPlots}/{snap.kingdom.totalPlots}</span></div>
                         <div>Total Power: <span className="font-mono-num font-bold">{totalPower.toLocaleString()}</span></div>
                       </div>
                     </div>

@@ -1,3 +1,4 @@
+import { KingdomBuildingArt } from '../KingdomBuildingArt';
 import { useEffect, useState } from 'react';
 import { CalendarDays, Gift, RefreshCw, ShoppingBag, Store, Tag, Ticket } from 'lucide-react';
 import {
@@ -65,13 +66,11 @@ export function CarvernShopModal({
   };
 
   return (
-    <OrnateModalShell title="Carvern Shop" maxWidthClass="max-w-[1080px]" onClose={onClose}>
+    <OrnateModalShell title="Carvern Shop" subtitle="Merchant bazaar · resource packs, equipment and daily deals" accent="gold" maxWidthClass="max-w-[1080px]" onClose={onClose}>
       <div className="flex flex-col gap-3">
         {/* Merchant Welcome Banner */}
         <div className="relative overflow-hidden rounded-xl border border-[#d6a244]/70 bg-gradient-to-r from-[#3a2010] via-[#1f446b] to-[#3a2010] px-4 py-2.5 flex items-center gap-3">
-          <div className="w-11 h-11 rounded-full bg-gradient-to-b from-[#992c24] to-[#5e1510] border-2 border-[#f7d272] flex items-center justify-center shrink-0">
-            <Store className="w-6 h-6 text-[#ffe49c]" />
-          </div>
+          <KingdomBuildingArt id="caravan_shop" className="w-24 h-20 shrink-0" compact/>
           <div className="min-w-0 flex-1">
             <div className="inline-block rounded-lg bg-[#f3e3c3] text-[#2b1a0c] px-3 py-1 text-xs font-semibold border border-[#c8963e] shadow-sm">
               Welcome to the Carvern Shop! Get the best items here.

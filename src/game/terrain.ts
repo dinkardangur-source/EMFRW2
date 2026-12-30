@@ -170,71 +170,76 @@ export function generateWorld2048(
   worldCtx.putImageData(img, 0, 0);
 }
 
-/** Procedural 16x16 2D pixel tile sprites (4 variants per biome) */
+/** Smooth world-scale patches across tiles, independent of biome/spawn logic. */
+export function grassTint(x:number,y:number,seed:number):number {
+  return (valueNoise(x*.14,y*.14,seed+937)-.5)*.26
+    +(valueNoise(x*.045,y*.045,seed+111)-.5)*.30;
+}
+/** Seeded, natural terrain swatches: soft pigment, grass blades, sediment and worn stone.
+ * Keeps the same tile footprint, logical biome and local atlas below 2048 pixels per side.
+ */
 export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
   const result: HTMLCanvasElement[][] = [];
+  const size = TILE_PX;
   for (let i = 0; i < BIOME_INFO.length; i++) {
     const variants: HTMLCanvasElement[] = [];
     for (let v = 0; v < 4; v++) {
-      const c = document.createElement('canvas');
-      c.width = TILE_PX;
-      c.height = TILE_PX;
-      const ctx = c.getContext('2d')!;
-      const hex = BIOME_INFO[i].color;
-      ctx.fillStyle = `rgb(${(hex >> 16) & 255},${(hex >> 8) & 255},${hex & 255})`;
-      ctx.fillRect(0, 0, TILE_PX, TILE_PX);
-
-      for (let p = 0; p < 16; p++) {
-        const px = Math.floor(hash2(p, v * 17 + i, seed + 901) * TILE_PX);
-        const py = Math.floor(hash2(p * 3, v * 29 + i, seed + 902) * TILE_PX);
-        if (i === TileType.GRASS || i === TileType.FOREST) {
-          ctx.fillStyle = p % 2 === 0 ? 'rgba(255,255,190,0.14)' : 'rgba(18,52,16,0.18)';
-          ctx.fillRect(px, py, 2, 3);
-          if (v === 2 && p === 0) {
-            ctx.fillStyle = 'rgba(255,235,120,0.75)';
-            ctx.fillRect(6, 7, 2, 2);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d')!;
+      const hex = i === TileType.GRASS ? 0x657a48 : i === TileType.FOREST ? 0x405b37 : BIOME_INFO[i].color;
+      const base = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+      const salt = seed + i * 171 + v * 7919;
+      const water = i === TileType.WATER || i === TileType.DEEP_WATER;
+      const grass = i === TileType.GRASS || i === TileType.FOREST;
+      const pixels = ctx.createImageData(size, size);
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        const mottling = valueNoise(x * 0.075, y * 0.075, salt + 7) - 0.5;
+        const grain = hash2(x, y, salt + 31) - 0.5;
+        const ripples = water ? Math.sin(y * 1.6 + Math.sin(x * 0.39 + v) * 1.8) * 3 : 0;
+        const tone = mottling * (grass ? 13 : 18) + grain * (grass ? 4 : 8) + ripples;
+        const off = (y * size + x) * 4;
+        for (let c = 0; c < 3; c++) pixels.data[off + c] = Math.round(Math.max(0, Math.min(255, base[c] + tone)));
+        pixels.data[off + 3] = 255;
+      }
+      ctx.putImageData(pixels, 0, 0);
+      ctx.scale(size/16,size/16); // preserve stone joint and foliage scale at higher raster resolution
+      if (i === TileType.ROAD) {
+        ctx.fillStyle = '#60594c'; ctx.fillRect(0, 0, 16, 16);
+        // Alternating weathered ashlar courses; recesses stay open at each tile boundary.
+        for (let row = 0; row < 3; row++) for (let col = -1; col < 4; col++) {
+          const x = col * 6 + (row % 2) * 3, y = row * 5;
+          const shade = Math.round(115 + hash2(col, row, salt) * 36);
+          ctx.fillStyle = `rgb(${shade + 8},${shade + 2},${shade - 5})`;
+          ctx.beginPath();ctx.moveTo(x+.7,y+.7);ctx.lineTo(x+5.3,y+.55);ctx.lineTo(x+5.65,y+1.05);
+          ctx.lineTo(x+5.55,y+4.2);ctx.lineTo(x+.8,y+4.7);ctx.lineTo(x+.40,y+4.15);ctx.closePath();ctx.fill();
+          ctx.fillStyle = 'rgba(255,240,209,.18)'; ctx.fillRect(x + 0.9, y + 0.7, 4.1, 0.35);
+        }
+      } else {
+        for (let p = 0; p < 18; p++) {
+          const x = hash2(p, 91, salt) * 16, y = hash2(p, 97, salt) * 16;
+          if (grass) {
+            ctx.strokeStyle = p % 3 ? 'rgba(31,55,24,.13)' : 'rgba(189,205,137,.17)';
+            ctx.lineWidth = 0.65; ctx.beginPath(); ctx.moveTo(x, y);
+            ctx.quadraticCurveTo(x - 0.65, y - 0.85, x + (p % 2 ? 0.65 : -0.65), y - 2.0); ctx.stroke();
+            if (v === 2 && p < 1) { ctx.fillStyle = 'rgba(231,198,117,.40)'; ctx.fillRect(x, y, 0.9, 0.9); }
+          } else if (water) {
+            if (p % 4 === 0) { ctx.fillStyle = 'rgba(183,225,240,.20)'; ctx.fillRect(x, y, 2.7 + p % 3, 0.55); }
+          } else if (i === TileType.SAND || i === TileType.DESERT) {
+            ctx.fillStyle = p % 2 ? 'rgba(120,82,39,.19)' : 'rgba(255,245,211,.25)';
+            ctx.fillRect(x, y, 1.5, 0.65);
+          } else if (i === TileType.SNOW) {
+            ctx.fillStyle = p % 2 ? 'rgba(136,174,200,.22)' : 'rgba(255,255,255,.48)';
+            ctx.fillRect(x, y, 1.2, 1.0);
+          } else if (i === TileType.ROCK) {
+            ctx.strokeStyle = p % 2 ? 'rgba(40,43,47,.28)' : 'rgba(219,225,228,.23)';
+            ctx.lineWidth = .7; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 2, y + (p % 3) - 1); ctx.stroke();
+          } else if (i === TileType.LAVA) {
+            ctx.fillStyle = p % 4 ? 'rgba(24,12,10,.30)' : 'rgba(255,121,39,.55)'; ctx.fillRect(x, y, 2, 0.7);
           }
-        } else if (i === TileType.WATER || i === TileType.DEEP_WATER) {
-          if (p % 4 === 0) {
-            ctx.fillStyle = 'rgba(180,235,255,0.22)';
-            ctx.fillRect(px, py, 5, 1);
-          }
-        } else if (i === TileType.SAND || i === TileType.DESERT) {
-          ctx.fillStyle = p % 2 === 0 ? 'rgba(255,245,210,0.22)' : 'rgba(140,100,45,0.18)';
-          ctx.fillRect(px, py, 2, 1);
-        } else if (i === TileType.SNOW) {
-          ctx.fillStyle = p % 2 === 0 ? 'rgba(255,255,255,0.45)' : 'rgba(155,185,210,0.22)';
-          ctx.fillRect(px, py, 2, 2);
-        } else if (i === TileType.ROCK) {
-          ctx.fillStyle = p % 2 === 0 ? 'rgba(210,218,225,0.18)' : 'rgba(38,42,48,0.26)';
-          ctx.fillRect(px, py, 3, 2);
-        } else if (i === TileType.LAVA) {
-          ctx.fillStyle = p % 3 === 0 ? 'rgba(255,125,20,0.7)' : 'rgba(25,12,12,0.5)';
-          ctx.fillRect(px, py, 3, 2);
-          if (p === 1) {
-            ctx.fillStyle = 'rgba(255,220,90,0.7)';
-            ctx.fillRect(px, py, 2, 1);
-          }
-        } else if (i === TileType.ROAD) {
-          ctx.fillStyle = '#756c60';
-          ctx.fillRect(0, 0, TILE_PX, TILE_PX);
-          ctx.fillStyle = '#a89f92';
-          ctx.fillRect(1, 1, 6, 6);
-          ctx.fillRect(8, 1, 7, 6);
-          ctx.fillRect(1, 8, 8, 7);
-          ctx.fillRect(10, 8, 5, 7);
-          ctx.fillStyle = 'rgba(255,255,255,0.2)';
-          ctx.fillRect(2, 2, 4, 1);
-          ctx.fillRect(9, 2, 4, 1);
         }
       }
-      if (i !== TileType.DEEP_WATER && i !== TileType.WATER) {
-        ctx.fillStyle = 'rgba(255,255,255,0.06)';
-        ctx.fillRect(0, 0, TILE_PX, 1);
-        ctx.fillStyle = 'rgba(0,0,0,0.08)';
-        ctx.fillRect(0, TILE_PX - 1, TILE_PX, 1);
-      }
-      variants.push(c);
+      variants.push(canvas);
     }
     result.push(variants);
   }
