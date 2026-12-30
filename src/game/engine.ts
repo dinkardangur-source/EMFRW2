@@ -4106,15 +4106,15 @@ export class RealmEngine {
         'transform:translate(-50%,-100%)',
         'pointer-events:auto',
         'cursor:pointer',
-        'padding:3px 12px',
-        'border-radius:3px',
+        'padding:4px 12px',
+        'border-radius:5px',
         'font-size:11px',
         'font-weight:700',
         'letter-spacing:0.03em',
         'line-height:1.25',
         'white-space:nowrap',
         'color:#ffe9b0',
-        'background:rgba(12,17,26,0.94)',
+        'background:linear-gradient(180deg,rgba(49,41,29,0.98),rgba(16,23,26,0.96))',
         'border:1.5px solid #e2b857',
         'box-shadow:0 3px 8px rgba(0,0,0,0.72), inset 0 0 0 1px rgba(255,233,176,0.28)',
         'font-family:Cinzel,Georgia,serif',
@@ -4219,7 +4219,7 @@ export class RealmEngine {
       const active = this.selected?.kind === 'kingdom_landmark' && this.selected.landmarkId === def.id;
       el.style.borderColor = active ? '#5eead4' : '#e2b857';
       el.style.color = active ? '#ccfbf1' : '#ffe9b0';
-      el.style.background = active ? 'rgba(18,56,66,0.95)' : 'rgba(12,17,26,0.94)';
+      el.style.background = active ? 'linear-gradient(180deg,#28606a,#142d33)' : 'linear-gradient(180deg,rgba(49,41,29,0.98),rgba(16,23,26,0.96))';
       const dCol = active ? '#5eead4' : '#f0c252';
       el.querySelectorAll<HTMLSpanElement>('[data-diamond="1"]').forEach((d) => {
         d.style.background = dCol;

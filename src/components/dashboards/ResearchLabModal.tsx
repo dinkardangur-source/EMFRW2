@@ -83,7 +83,7 @@ export function ResearchLabModal({
   const maxCol = Math.max(...nodesInTab.map((n) => n.col), 1);
 
   return (
-    <OrnateModalShell title="Research Lab" maxWidthClass="max-w-[1080px]" onClose={onClose}>
+    <OrnateModalShell title="Research Lab" subtitle="Royal observatory · technology and permanent bonuses" accent="sapphire" maxWidthClass="max-w-[1080px]" onClose={onClose}>
       <div className="flex flex-col gap-3">
         {/* Main 3-Column Body */}
         <div className="grid grid-cols-1 lg:grid-cols-[210px_1fr_240px] gap-3">

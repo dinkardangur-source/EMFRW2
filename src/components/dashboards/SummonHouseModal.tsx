@@ -75,7 +75,7 @@ export function SummonHouseModal({
           : 'border-[#d6a244]/50 text-[#f7ebd1] bg-[#1a110b]/90';
 
   return (
-    <OrnateModalShell title="Treasure Summon House" maxWidthClass="max-w-[1080px]" onClose={onClose}>
+    <OrnateModalShell title="Treasure Summon House" subtitle="Golden reliquary · summon rewards and collect treasures" accent="gold" maxWidthClass="max-w-[1080px]" onClose={onClose}>
       <div className="flex flex-col gap-3">
         {/* TOP 3-COLUMN STAGE */}
         <div className="grid grid-cols-1 lg:grid-cols-[210px_1fr_235px] gap-3">

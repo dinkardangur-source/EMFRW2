@@ -1,3 +1,4 @@
+import { RoyalCrest, RoyalEmblem } from './RoyalCrest';
 import {
   Crown,
   LogOut,
@@ -18,6 +19,9 @@ interface TopBarProps {
   onOpenRewards: () => void;
   rewardsReadyCount: number;
   rulerName: string;
+  rulerEmblem?: RoyalEmblem;
+  courtOpen?: boolean;
+  onOpenCourt?: () => void;
   rulerLevel: number;
   vipLevel: number;
   totalPower: number;
@@ -58,6 +62,7 @@ export function TopBar({
   onOpenRewards,
   rewardsReadyCount,
   rulerName,
+  rulerEmblem, courtOpen, onOpenCourt,
   rulerLevel,
   vipLevel,
   totalPower,
@@ -84,13 +89,11 @@ export function TopBar({
           <button
             type="button"
             onClick={() => { sfx.init(); onOpenProfile('profile'); }}
-            className="relative hud-surface rounded-lg pl-1 pr-1.5 py-0.5 flex items-center gap-1.5 hover:border-[#ffe49c] cursor-pointer transition-colors shrink-0"
+            className="royal-hud-profile relative hud-surface rounded-lg pl-1 pr-1.5 py-0.5 flex items-center gap-1.5 hover:border-[#ffe49c] cursor-pointer transition-colors shrink-0"
             title="Open Ruler Profile, Quests, Inventory & Reports"
             aria-label="Open Ruler Profile"
           >
-            <div className="w-7 h-7 rounded-md bg-gradient-to-b from-[#9c2820] to-[#56110c] border border-[#f7d272] flex items-center justify-center shrink-0">
-              <Crown className="w-3.5 h-3.5 text-[#ffe49c]" />
-            </div>
+            <RoyalCrest emblem={rulerEmblem} size={38}/>
             <div className="flex flex-col items-start leading-tight text-left">
               <span className="font-display text-[10.5px] font-bold text-[#ffe49c] whitespace-nowrap max-w-[72px] sm:max-w-[92px] truncate">
                 {rulerName}
@@ -109,7 +112,7 @@ export function TopBar({
           <button
             type="button"
             onClick={() => { sfx.init(); onOpenProfile('vip'); }}
-            className="rounded-lg px-1.5 py-1.5 bg-gradient-to-b from-[#6b21a8] to-[#3b0764] border border-[#e9d5ff]/75 hover:border-[#fde047] font-display text-[9.5px] font-bold text-[#fde047] flex items-center gap-0.5 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+            className="royal-hud-vip rounded-lg px-1.5 py-1.5 bg-gradient-to-b from-[#6b21a8] to-[#3b0764] border border-[#e9d5ff]/75 hover:border-[#fde047] font-display text-[9.5px] font-bold text-[#fde047] flex items-center gap-0.5 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
             title="View VIP Benefits & Daily Chest"
           >
             <Crown className="w-3 h-3" />
@@ -175,7 +178,7 @@ export function TopBar({
 
       {/* Bottom Action & Utility Bar (icon-up, text-down compact tiles organized downward) */}
       <div
-        className="fixed z-20 flex items-center gap-1 overflow-x-auto dock-scroll pointer-events-auto hud-surface rounded-xl px-1.5 py-1"
+        className="royal-dock fixed z-20 flex items-center gap-1 overflow-x-auto dock-scroll pointer-events-auto hud-surface rounded-xl px-1.5 py-1"
         style={{
           bottom: 'max(6px, env(safe-area-inset-bottom))',
           left: 'max(8px, env(safe-area-inset-left))',
@@ -190,10 +193,15 @@ export function TopBar({
           }`}
           title="Switch between Kingdom Courtyard and World Map (K)"
         >
-          <FantasyIcon name={inKingdom ? 'world_map' : 'kingdom'} size={18} />
+          <FantasyIcon name={inKingdom ? 'world_map' : 'kingdom'} size={22} />
           <span className="text-[8.5px] font-bold text-[#ffe49c]">{inKingdom ? 'World' : 'Kingdom'}</span>
         </button>
 
+        {inKingdom && onOpenCourt && (
+          <button type="button" onClick={()=>{sfx.init();onOpenCourt();}} aria-label="Open Kingdom Court" aria-pressed={!!courtOpen} title="Open all building functions, compass, timers and quests" className={`royal-court-button rounded-lg px-1.5 py-1 min-w-[44px] flex flex-col items-center justify-center gap-0.5 leading-none shrink-0 cursor-pointer ${courtOpen?'ornate-btn-active':'ornate-btn'}`}>
+            <FantasyIcon name="castle" size={22}/><span className="text-[9px] font-bold text-[#ffe49c]">Court</span>
+          </button>
+        )}
         {!inKingdom && (
           <button
             type="button"
@@ -201,7 +209,7 @@ export function TopBar({
             className="ornate-btn-danger rounded-lg px-1.5 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none whitespace-nowrap shrink-0 cursor-pointer"
             title="Spawn Battle Monster Wave"
           >
-            <FantasyIcon name="battle" size={18} />
+            <FantasyIcon name="battle" size={22} />
             <span className="text-[8.5px] font-bold">Battle</span>
           </button>
         )}
@@ -212,7 +220,7 @@ export function TopBar({
           className="ornate-btn rounded-lg px-1.5 py-1 min-w-[40px] flex flex-col items-center justify-center gap-0.5 leading-none whitespace-nowrap shrink-0 cursor-pointer"
           title="Open Kingdom Rankings"
         >
-          <FantasyIcon name="ranking" size={18} />
+          <FantasyIcon name="ranking" size={22} />
           <span className="text-[8.5px] font-bold text-[#f7ebd1]">Rank</span>
         </button>
 
@@ -222,7 +230,7 @@ export function TopBar({
           className="relative ornate-btn rounded-lg px-1.5 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none whitespace-nowrap shrink-0 cursor-pointer"
           title="Open Royal Rewards & Tribute Chests"
         >
-          <FantasyIcon name="rewards" size={18} />
+          <FantasyIcon name="rewards" size={22} />
           <span className="text-[8.5px] font-bold text-[#f7ebd1]">Reward</span>
           {rewardsReadyCount > 0 && (
             <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#b45309] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-[#fef08a] flex items-center justify-center">

@@ -71,7 +71,7 @@ export function StorageHouseModal({
     (dash.inventory.chest_crystal_100 || 0);
 
   return (
-    <OrnateModalShell title="Storage House" maxWidthClass="max-w-[1040px]" onClose={onClose}>
+    <OrnateModalShell title="Storage House" subtitle="Royal granary · resource production and vault capacity" accent="gold" maxWidthClass="max-w-[1040px]" onClose={onClose}>
       <div className="flex flex-col gap-3">
         {/* Main 3-Column Body */}
         <div className="grid grid-cols-1 lg:grid-cols-[230px_1fr_250px] gap-3">

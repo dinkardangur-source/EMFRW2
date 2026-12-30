@@ -1,3 +1,4 @@
+import { KingdomBuildingArt } from './KingdomBuildingArt';
 import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -245,6 +246,7 @@ export function KingdomPanel({ sel, snap, engine, onOpenModal }: KingdomPanelPro
                 <span>Clear</span>
               </button>
             </div>
+            {builtType === 'barracks' && <KingdomBuildingArt id="barracks" className="h-24" level={plot.level}/>}
             {builtType === 'barracks' && onOpenModal && (
               <button
                 type="button"
@@ -270,7 +272,7 @@ export function KingdomPanel({ sel, snap, engine, onOpenModal }: KingdomPanelPro
   const healGold = Math.max(5, k.woundedTotal * 1);
 
   return (
-    <section className="fixed left-14 bottom-[116px] sm:left-3 sm:bottom-[64px] z-20 w-[296px] max-w-[calc(100vw-68px)] sm:max-w-[calc(100vw-24px)] hud-surface rounded-lg p-3 flex flex-col gap-2.5 max-h-[calc(100vh-280px)] sm:max-h-[68vh] overflow-y-auto ornate-scroll">
+    <section className="royal-landmark-panel fixed left-14 bottom-[116px] sm:left-3 sm:bottom-[68px] z-20 w-[332px] max-w-[calc(100vw-68px)] sm:max-w-[calc(100vw-24px)] hud-surface rounded-lg p-3 flex flex-col gap-2.5 max-h-[calc(100vh-280px)] sm:max-h-[68vh] overflow-y-auto ornate-scroll">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2 min-w-0">
           <div className="mt-0.5">{renderLandmarkIcon()}</div>
@@ -293,7 +295,8 @@ export function KingdomPanel({ sel, snap, engine, onOpenModal }: KingdomPanelPro
         </button>
       </div>
 
-      {sel.desc && <p className="text-[11px] text-slate-300 leading-relaxed">{sel.desc}</p>}
+      {sel.landmarkId && <KingdomBuildingArt id={sel.landmarkId} className="royal-inspector-art h-32" level={sel.landmarkId==='castle'?snap.citadelLevel:undefined}/>}
+      {sel.desc && <p className="text-[11px] text-[#e9d8b9] leading-relaxed">{sel.desc}</p>}
 
       {onOpenModal && (sel.landmarkId === 'research_lab' || sel.landmarkId === 'storage_house' || sel.landmarkId === 'caravan_shop' || sel.landmarkId === 'summon_house') && (
         <button

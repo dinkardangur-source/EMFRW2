@@ -72,3 +72,14 @@ A single attack timeline advances each troop's windup, contact/release marker an
 ### Cohesive Nepal-inspired world asset polish
 
 The nine harvestable resource families now use purpose-built, material-batched 3D meshes: branched oak and alpine crowns, cactus, layered weathered stone, embedded gold ore, hexagonal crystal prisms, berry shrubs and planted wheat rows. Ten one-tile production/defense buildings use compatible weathered stone footings, timber frames, curved tiled roof geometry, recessed doors, windows and functional props such as mill blades, saws and mine railings. Geometry is cached and shared by static templates; each settlement's moving blades, flags and crystal pivots remain independent. These models are also used for constructed kingdom plots. World shrines and Congress now use textured brick/stone and stepped pagoda roof silhouettes, with less overexposed crystal effects and maintained tier colors and ownership markers. The citadel's retaining plinth and road stones use more subdued natural tones. Rounded, UV-preserving troop head and garment meshes and the horse's facial details retain the existing historically inspired rig identity and animation joints. This is a stylized three-dimensional strategy-game polish, not a photorealistic remake. Resource counts, terrain types, coordinates, placement footprints, capture rules and progression remain unchanged. Asset tests verify draw-call limits, mesh attributes, bounds and animation hooks; verify final Android performance physically before publication.
+
+### Royal court dashboard art
+
+The profile, HUD and courtyard dashboards share an enamel-and-brass visual language.
+`src/components/kingdomBuildingArtData.ts` contains small WebP previews rendered from
+the original `KingdomScene` landmark models and `ModelLibrary.createBuildingMesh('barracks')`,
+rather than external screenshots or extra live WebGL canvases. They are keyed by
+the existing landmark IDs and the art integrity test checks distinct images and a
+100 KB decoded size budget. The Court button inside the kingdom opens the existing
+building functions, compass, timers and quests dashboard. All gameplay mutations
+continue to go through the existing engine and dashboard handlers.
