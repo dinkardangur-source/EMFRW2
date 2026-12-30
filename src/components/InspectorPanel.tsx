@@ -1,3 +1,4 @@
+import { MONSTER_WINDUP } from '../game/monsterCombat';
 import { useEffect, useState } from 'react';
 import { Bookmark, BookmarkCheck, Box, Crown, Gift, Megaphone, Pickaxe, Shield, Swords, X } from 'lucide-react';
 import { BookmarkKind, MapBookmark, isLocationBookmarked } from '../game/bookmarks';
@@ -353,6 +354,15 @@ export function InspectorPanel({
       {/* Monster Dispatch Panel */}
       {sel.kind === 'monster' && (
         <>
+          {sel.monsterType && (
+            <div className="rounded border border-amber-400/25 bg-amber-950/30 px-2 py-1.5 text-[10px] leading-snug text-amber-100">
+              <span className="font-semibold text-amber-300">Battle tell:</span>{' '}
+              {sel.monsterType === 'dragon' ? 'Watch the dragon prepare its fiery strike.' :
+                sel.monsterType === 'golem' || sel.monsterType === 'yeti' ? 'Heavy windup before a powerful blow.' :
+                'Watch for its windup before each strike.'}{' '}
+              Orange ground ring marks a committed attack ({MONSTER_WINDUP[sel.monsterType].toFixed(2)}s). Recall to disengage.
+            </div>
+          )}
           {rewardText && (
             <div className="flex items-center justify-between text-[10px] gap-2">
               <span className="text-slate-400">Victory Spoils</span>

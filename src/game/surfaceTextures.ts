@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type SurfaceKind = 'bark' | 'foliage' | 'stone' | 'timber' | 'metal' | 'soil';
+export type SurfaceKind = 'bark' | 'foliage' | 'stone' | 'timber' | 'metal' | 'soil' | 'scales' | 'fur' | 'leather';
 
 // Periodic noise makes the texture wrap seamlessly on UV seams. No network assets.
 function noise(x: number, y: number, cellsX: number, cellsY: number, salt: number): number {
@@ -29,6 +29,13 @@ export function sampleSurface(kind: SurfaceKind, u: number, v: number): number {
     case 'timber': h = 0.58 * noise(u, v, 32, 2, 61) + 0.26 * noise(u, v, 16, 4, 92) + 0.16 * fine; break;
     case 'foliage': h = 0.36 * broad + 0.42 * medium + 0.22 * fine; break;
     case 'stone': h = 0.44 * broad + 0.34 * medium + 0.22 * fine; break;
+    case 'scales': {
+      const row = Math.floor(v * 18), x = ((u * 24 + (row % 2) * .5) % 1 + 1) % 1, y = ((v * 18) % 1 + 1) % 1;
+      const ridge = Math.max(0, Math.min(x, 1-x, y, 1-y) * 6);
+      h = .45 * ridge + .32 * medium + .23 * fine; break;
+    }
+    case 'fur': h = .58 * noise(u, v, 48, 6, 97) + .22 * medium + .20 * fine; break;
+    case 'leather': h = .28 * broad + .33 * medium + .39 * fine; break;
     case 'metal': h = 0.3 * broad + 0.48 * noise(u, v, 50, 8, 18) + 0.22 * fine; break;
     default: h = 0.24 * broad + 0.36 * medium + 0.40 * fine;
   }

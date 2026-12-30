@@ -7,9 +7,10 @@ import { LimbuAnimState, LimbuRigRefs, updateLimbuRigPose } from './limbuRig';
 import { ThakuriAnimState, ThakuriRigRefs, updateThakuriRigPose } from './thakuriRig';
 import { createSafeWebGLRenderer, disposeSafeWebGLRenderer } from './webglSupport';
 import { KingdomScene } from './kingdom';
+import { canResolveMonsterStrike, MONSTER_ATTACK_CYCLE, MONSTER_WINDUP, monsterWindupProgress } from './monsterCombat';
 import { RealmEffects } from './realmEffects';
 import { GroundingShadows, type GroundAnchor } from './groundingShadows';
-import { buildTileSprites, generateWorld2048, hash2 } from './terrain';
+import { buildTileSprites, generateWorld2048, grassTint, hash2 } from './terrain';
 import {
   ACTIVE_CHUNK_RADIUS,
   BIOME_INFO,
@@ -174,6 +175,10 @@ interface MonsterEntity {
   wanderAngle: number;
   hitFlash: number;
   lungeAnim: number;
+  windup: number;
+  strikeTarget: TroopEntity | BuildingEntity | null;
+  strikeKind: 'troop' | 'building' | null;
+  warningRing: THREE.Mesh;
   phase: number;
   chunkSpawnKey: string | null;
 }
@@ -337,6 +342,8 @@ export class RealmEngine {
   private landmarkGroup = new THREE.Group();
   private buildingGroup = new THREE.Group();
   private monsterGroup = new THREE.Group();
+  private monsterWarningGeometry = new THREE.RingGeometry(.88, 1, 32).rotateX(-Math.PI / 2);
+  private monsterWarningMaterial = new THREE.MeshBasicMaterial({color:0xff7b28,transparent:true,opacity:.9,depthWrite:false,side:THREE.DoubleSide});
   private troopGroup = new THREE.Group();
   private routeGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
@@ -1022,6 +1029,15 @@ export class RealmEngine {
     return this.terrainData[ty * WORLD_SIZE + tx];
   }
 
+  private drawLocalTile(tx:number,ty:number,tile:number,dx:number,dy:number):void {
+    this.localCtx.drawImage(this.tileSprites[tile][Math.min(3,Math.floor(hash2(tx,ty,this.seed+617)*4))],dx*TILE_PX,dy*TILE_PX);
+    if(tile===TileType.GRASS||tile===TileType.FOREST){
+      const shade=grassTint(tx,ty,this.seed);
+      this.localCtx.fillStyle=shade>0?`rgba(174,158,92,${shade})`:`rgba(36,51,26,${-shade})`;
+      this.localCtx.fillRect(dx*TILE_PX,dy*TILE_PX,TILE_PX,TILE_PX);
+    }
+  }
+
   private redrawLocalGround(centerTx: number, centerTy: number): void {
     const ox = Math.max(0, Math.min(WORLD_SIZE - LOCAL_CANVAS_TILES, Math.floor(centerTx - LOCAL_CANVAS_TILES / 2)));
     const oy = Math.max(0, Math.min(WORLD_SIZE - LOCAL_CANVAS_TILES, Math.floor(centerTy - LOCAL_CANVAS_TILES / 2)));
@@ -1031,11 +1047,10 @@ export class RealmEngine {
 
     for (let dy = 0; dy < LOCAL_CANVAS_TILES; dy++) {
       const ty = oy + dy;
-      const py = dy * TILE_PX;
       for (let dx = 0; dx < LOCAL_CANVAS_TILES; dx++) {
         const tx = ox + dx;
         const tile = this.getTile(tx, ty);
-        this.localCtx.drawImage(this.tileSprites[tile][Math.min(3, Math.floor(hash2(tx, ty, this.seed + 617) * 4))], dx * TILE_PX, py);
+        this.drawLocalTile(tx,ty,tile,dx,dy);
       }
     }
     if (this.showGrid) {
@@ -1070,7 +1085,7 @@ export class RealmEngine {
     ) {
       const dx = tx - this.localOriginX;
       const dy = ty - this.localOriginY;
-      this.localCtx.drawImage(this.tileSprites[newTile][Math.min(3, Math.floor(hash2(tx, ty, this.seed + 617) * 4))], dx * TILE_PX, dy * TILE_PX);
+      this.drawLocalTile(tx,ty,newTile,dx,dy);
       if (this.showGrid) {
         this.localCtx.strokeStyle = 'rgba(0,0,0,0.16)';
         this.localCtx.strokeRect(dx * TILE_PX + 0.5, dy * TILE_PX + 0.5, TILE_PX - 1, TILE_PX - 1);
@@ -1443,8 +1458,13 @@ export class RealmEngine {
     this.monsterGroup.add(mesh);
 
     const hpEl = document.createElement('div');
-    hpEl.className = 'world-hp';
+    hpEl.className = 'world-hp monster-hp';
+    hpEl.dataset.level = `Lv.${info.level}`;
     hpEl.innerHTML = '<div style="width:100%;background:#ef4444;"></div>';
+    const warningRing=new THREE.Mesh(this.monsterWarningGeometry,this.monsterWarningMaterial);
+    warningRing.visible=false;
+    warningRing.position.set(x,.075,z);
+    this.monsterGroup.add(warningRing);
     this.fxLayer.appendChild(hpEl);
 
     const m: MonsterEntity = {
@@ -1471,6 +1491,10 @@ export class RealmEngine {
       wanderAngle: Math.random() * Math.PI * 2,
       hitFlash: 0,
       lungeAnim: 0,
+      windup: 0,
+      strikeTarget: null,
+      strikeKind: null,
+      warningRing,
       phase: Math.random() * Math.PI * 2,
       chunkSpawnKey,
     };
@@ -1480,7 +1504,7 @@ export class RealmEngine {
 
   private removeMonsterAtIndex(i: number, grantReward = true): void {
     const m = this.monsters[i];
-    this.monsterGroup.remove(m.mesh);
+    this.monsterGroup.remove(m.mesh, m.warningRing);
     m.hpEl.remove();
     if (grantReward) {
       if (m.chunkSpawnKey) this.killedMonsters.add(m.chunkSpawnKey);
@@ -6300,17 +6324,21 @@ export class RealmEngine {
         }
       }
 
-      if (target) {
-        const d = Math.hypot(target.x - m.x, target.z - m.z);
-        const reach = tKind === 'building' ? (target.size || 1) * 0.65 + 0.65 : 1.15;
-        if (d > reach) {
-          monsterMoving = this.moveWithAvoidance(m, target.x, target.z, m.spd, dt, m.flying);
-        } else {
-          m.mesh.rotation.y = Math.atan2(target.x - m.x, target.z - m.z);
-          m.atkCooldown -= dt;
-          if (m.atkCooldown <= 0) {
-            m.lungeAnim = 0.28;
-            sfx.monsterAttack({ x: m.x, z: m.z });
+      m.atkCooldown = Math.max(0, m.atkCooldown - dt);
+      if (m.strikeTarget) {
+        const committed=m.strikeTarget;
+        const committedKind=m.strikeKind;
+        const alive=committed.hp>0 && (committedKind==='troop'
+          ? this.troops.includes(committed as TroopEntity) : this.buildings.includes(committed as BuildingEntity));
+        m.windup=Math.max(0,m.windup-dt);
+        if (m.windup<=0) {
+          m.strikeTarget=null; m.strikeKind=null;
+          const reach=committedKind==='building'?(committed as BuildingEntity).size*.65+.65:1.15;
+          target=committed; tKind=committedKind;
+          if (canResolveMonsterStrike(Math.hypot(committed.x-m.x,committed.z-m.z),reach,alive)) {
+            m.lungeAnim=.28;
+            sfx.monsterAttack({x:m.x,z:m.z});
+            this.spawnBurst(committed.x,.45,committed.z,m.type==='yeti'?0x96dfff:m.type==='dragon'?0xff8b27:0xc9a16c,MONSTER_TYPES[m.type].level>=5?12:5);
             if (tKind === 'troop') {
               const tr = target as TroopEntity;
               const dmg = calculateDamage(m.attack, tr.defense, 1, 2);
@@ -6347,7 +6375,20 @@ export class RealmEngine {
                 }
               }
             }
-            m.atkCooldown = 1.25;
+          }
+        }
+      } else if (target) {
+        const d = Math.hypot(target.x - m.x, target.z - m.z);
+        const reach = tKind === 'building' ? (target.size || 1) * 0.65 + 0.65 : 1.15;
+        if (d > reach) {
+          monsterMoving = this.moveWithAvoidance(m, target.x, target.z, m.spd, dt, m.flying);
+        } else {
+          m.mesh.rotation.y = Math.atan2(target.x - m.x, target.z - m.z);
+          if (m.atkCooldown <= 0) {
+            m.windup=MONSTER_WINDUP[m.type];
+            m.strikeTarget=target as TroopEntity | BuildingEntity;
+            m.strikeKind=tKind;
+            m.atkCooldown=MONSTER_ATTACK_CYCLE;
           }
         }
       } else {
@@ -6367,10 +6408,17 @@ export class RealmEngine {
         }
       }
 
+      const winding=!!m.strikeTarget;
+      const charge=winding?monsterWindupProgress(m.type,m.windup):0;
       const bob = m.flying
         ? Math.sin(this.time * 4 + m.phase) * 0.35
         : Math.abs(Math.sin(this.time * (m.type === 'slime' ? 5.2 : 4.2) + m.phase)) * (monsterMoving ? 0.2 : 0.08);
       m.mesh.position.set(m.x, bob, m.z);
+      m.warningRing.visible=!inKingdom && winding && Math.hypot(m.x-this.camTarget.x,m.z-this.camTarget.z)<38;
+      if(m.warningRing.visible){
+        m.warningRing.position.set(m.x,.08,m.z);
+        m.warningRing.scale.setScalar((.65+charge*.42)*MONSTER_TYPES[m.type].scale);
+      }
 
       const bodyGroup = m.mesh.userData.bodyGroup as THREE.Group | undefined;
       const mWeapon = m.mesh.userData.weaponPivot as THREE.Object3D | undefined;
@@ -6383,19 +6431,27 @@ export class RealmEngine {
       if (bodyGroup) {
         const lungeProg = m.lungeAnim > 0 ? Math.sin((1 - m.lungeAnim / 0.28) * Math.PI) : 0;
         bodyGroup.position.z = lungeProg * 0.34;
-        bodyGroup.rotation.x = m.hitFlash > 0 ? -0.24 : lungeProg * 0.25;
+        bodyGroup.rotation.x = m.hitFlash > 0 ? -0.24 : winding ? -.22*charge : lungeProg * 0.25;
+        const breathe=1+Math.sin(this.time*2.7+m.phase)*.025;
+        bodyGroup.scale.set(m.type==='slime'&&monsterMoving?1+Math.sin(this.time*5.2+m.phase)*.12:1,breathe*(m.type==='slime'&&monsterMoving?1-Math.sin(this.time*5.2+m.phase)*.12:1),1);
       }
       if (mWeapon) {
-        mWeapon.rotation.x = m.lungeAnim > 0 ? Math.sin((1 - m.lungeAnim / 0.28) * Math.PI) * 1.15 : monsterMoving ? Math.sin(this.time * 6 + m.phase) * 0.2 : 0;
+        mWeapon.rotation.x = winding ? -charge*.95 : m.lungeAnim > 0 ? Math.sin((1 - m.lungeAnim / 0.28) * Math.PI) * 1.15 : monsterMoving ? Math.sin(this.time * 6 + m.phase) * 0.2 : 0;
       }
       if (armL && armR) {
-        const armSwing = m.lungeAnim > 0
+        const armSwing = winding ? -charge*.85 : m.lungeAnim > 0
           ? -Math.sin((1 - m.lungeAnim / 0.28) * Math.PI) * 1.1
           : monsterMoving
             ? Math.sin(this.time * 5 + m.phase) * 0.35
             : 0;
         armL.rotation.x = armSwing;
-        armR.rotation.x = m.lungeAnim > 0 ? armSwing : -armSwing;
+        armR.rotation.x = winding || m.lungeAnim > 0 ? armSwing : -armSwing;
+      }
+      const legL=m.mesh.userData.legL as THREE.Group|undefined;
+      const legR=m.mesh.userData.legR as THREE.Group|undefined;
+      if(legL&&legR){
+        const step=monsterMoving?Math.sin(this.time*6.3+m.phase)*.55:0;
+        legL.rotation.x=step;legR.rotation.x=-step;
       }
 
       const wingL = m.mesh.userData.wingL as THREE.Mesh | undefined;
@@ -6411,7 +6467,9 @@ export class RealmEngine {
 
       const dCam = Math.hypot(m.x - this.camTarget.x, m.z - this.camTarget.z);
       const scr = !inKingdom && dCam < 44 ? this.projectToScreen(m.x, m.flying ? 3.2 : 1.75, m.z) : null;
-      if (scr && (m.hp < m.maxHp || dCam < 22)) {
+      if (scr && (m.hp < m.maxHp || dCam < 22 || winding)) {
+        m.hpEl.dataset.attack = winding ? 'Preparing strike' : '';
+        m.hpEl.classList.toggle('monster-warning',winding);
         m.hpEl.style.display = 'block';
         m.hpEl.style.left = `${scr.x}px`;
         m.hpEl.style.top = `${scr.y}px`;
@@ -6492,6 +6550,8 @@ export class RealmEngine {
 
     this.squads.forEach((sq) => this.disposeSquadVisuals(sq));
     this.monsters.forEach((m) => m.hpEl.remove());
+    this.monsterWarningGeometry.dispose();
+    this.monsterWarningMaterial.dispose();
     this.troops.forEach((t) => {
       this.clearRouteLine(t);
       t.hpEl.remove();

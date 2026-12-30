@@ -252,6 +252,17 @@
   transition: width 0.12s ease;
 }
 
+/* Clear level badges and readable committed monster attack warnings. */
+.monster-hp { overflow: visible; width: 44px; }
+.monster-hp > div { border-radius: 2px; }
+.monster-hp::before {
+  content: attr(data-level); position: absolute; left: 50%; bottom: 6px;
+  transform: translateX(-50%); font: 700 9px/1.1 sans-serif;
+  color: #fff1c8; text-shadow: 0 1px 3px #000, 0 1px 3px #000;
+  white-space: nowrap;
+}
+.monster-warning { border-color: #ffb24e; box-shadow: 0 0 6px #ff862c; }
+.monster-warning::before { content: attr(data-attack); color: #ffd09b; }
 .spinner-ring {
   width: 40px;
   height: 40px;

@@ -170,6 +170,11 @@ export function generateWorld2048(
   worldCtx.putImageData(img, 0, 0);
 }
 
+/** Smooth world-scale patches across tiles, independent of biome/spawn logic. */
+export function grassTint(x:number,y:number,seed:number):number {
+  return (valueNoise(x*.14,y*.14,seed+937)-.5)*.26
+    +(valueNoise(x*.045,y*.045,seed+111)-.5)*.30;
+}
 /** Seeded, natural terrain swatches: soft pigment, grass blades, sediment and worn stone.
  * Keeps the same tile footprint, logical biome and local texture memory budget.
  */
@@ -182,7 +187,7 @@ export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = size;
       const ctx = canvas.getContext('2d')!;
-      const hex = i === TileType.GRASS ? 0x627e42 : i === TileType.FOREST ? 0x415c34 : BIOME_INFO[i].color;
+      const hex = i === TileType.GRASS ? 0x6c8448 : i === TileType.FOREST ? 0x455b35 : BIOME_INFO[i].color;
       const base = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
       const salt = seed + i * 171 + v * 7919;
       const water = i === TileType.WATER || i === TileType.DEEP_WATER;
@@ -192,7 +197,7 @@ export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
         const mottling = valueNoise(x * 0.16, y * 0.16, salt + 7) - 0.5;
         const grain = hash2(x, y, salt + 31) - 0.5;
         const ripples = water ? Math.sin(y * 1.6 + Math.sin(x * 0.39 + v) * 1.8) * 3 : 0;
-        const tone = mottling * (grass ? 29 : 19) + grain * (grass ? 16 : 12) + ripples;
+        const tone = mottling * (grass ? 36 : 22) + grain * (grass ? 20 : 14) + ripples;
         const off = (y * size + x) * 4;
         for (let c = 0; c < 3; c++) pixels.data[off + c] = Math.round(Math.max(0, Math.min(255, base[c] + tone)));
         pixels.data[off + 3] = 255;
@@ -215,7 +220,7 @@ export function buildTileSprites(seed: number): HTMLCanvasElement[][] {
             ctx.strokeStyle = p % 3 ? 'rgba(20,49,19,.18)' : 'rgba(192,207,126,.32)';
             ctx.lineWidth = 0.65; ctx.beginPath(); ctx.moveTo(x, y);
             ctx.quadraticCurveTo(x - 0.65, y - 0.85, x + (p % 2 ? 0.65 : -0.65), y - 2.0); ctx.stroke();
-            if (v === 2 && p < 2) { ctx.fillStyle = 'rgba(250,217,122,.66)'; ctx.fillRect(x, y, 0.9, 0.9); }
+            if (v === 2 && p < 4) { ctx.fillStyle = 'rgba(250,217,122,.66)'; ctx.fillRect(x, y, 0.9, 0.9); }
           } else if (water) {
             if (p % 4 === 0) { ctx.fillStyle = 'rgba(183,225,240,.20)'; ctx.fillRect(x, y, 2.7 + p % 3, 0.55); }
           } else if (i === TileType.SAND || i === TileType.DESERT) {

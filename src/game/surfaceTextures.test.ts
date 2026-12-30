@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleSurface, type SurfaceKind } from './surfaceTextures';
 
-const kinds: SurfaceKind[] = ['bark', 'foliage', 'stone', 'timber', 'metal', 'soil'];
+const kinds: SurfaceKind[] = ['bark', 'foliage', 'stone', 'timber', 'metal', 'soil', 'scales', 'fur', 'leather'];
 test('material relief is deterministic, bounded and seamless at UV wrap', () => {
   for (const kind of kinds) for (let i = 0; i < 17; i++) {
     const u = i / 17, v = (i * 7 % 17) / 17;

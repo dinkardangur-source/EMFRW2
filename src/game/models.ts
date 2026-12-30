@@ -5,6 +5,7 @@ import { buildMagarInfantryRig } from './magarRig';
 import { buildLimbuArcherRig } from './limbuRig';
 import { buildThakuriCavalryRig } from './thakuriRig';
 import { createSurfaceTextures, type SurfaceKind } from './surfaceTextures';
+import { makeMonsterTemplate, cloneMonsterTemplate } from './monsterVisuals';
 import { heritageRoofGeometry, canopyGeometry } from './heritageGeometry';
 
 export interface GlowingEntry {
@@ -75,6 +76,7 @@ export function animateWaveFlags(
 export class ModelLibrary {
   private matCache = new Map<string, THREE.MeshStandardMaterial>();
   private texCache = new Map<string, THREE.CanvasTexture>();
+  private monsterTemplates = new Map<MonsterType, THREE.Group>();
   private resourceTemplates = new Map<string, THREE.Group>();
   private surfaceDetail = true;
   private surfaceBumps = new Map<THREE.MeshStandardMaterial, THREE.Texture>();
@@ -85,7 +87,10 @@ export class ModelLibrary {
     if (existing) return existing;
     // Reuse a tiny procedural albedo/height pair across all assets of each surface type.
     // Explicit art textures (for example the citadel masonry and roof tiles) take precedence.
-    const surface: SurfaceKind | undefined = /trunk|rootFlare/i.test(key) ? 'bark'
+    const surface: SurfaceKind | undefined = /monsterSkin|dragScale/i.test(key) ? 'scales'
+      : /monsterFur/i.test(key) ? 'fur'
+      : /monsterLeather|monsterBone/i.test(key) ? 'leather'
+      : /trunk|rootFlare/i.test(key) ? 'bark'
       : /leaf|pine|bush|wheat|cactus/i.test(key) ? 'foliage'
       : /stone|rock|plinth|brick|terra|stucco/i.test(key) ? 'stone'
       : /wood|timber|fence/i.test(key) ? 'timber'
@@ -1116,137 +1121,21 @@ export class ModelLibrary {
 
   createMonsterMesh(typeId: MonsterType): THREE.Group {
     const info = MONSTER_TYPES[typeId];
+    if (typeId !== 'dragon') {
+      let template = this.monsterTemplates.get(typeId);
+      if (!template) {
+        template = makeMonsterTemplate(typeId, this.stdMat.bind(this));
+        this.monsterTemplates.set(typeId, template);
+      }
+      const clone = cloneMonsterTemplate(template);
+      clone.scale.setScalar(info.scale);
+      return clone;
+    }
     const g = new THREE.Group();
     const bodyGroup = new THREE.Group();
     g.add(bodyGroup);
     g.userData.bodyGroup = bodyGroup;
-
-    const eyeMat = this.stdMat('mEyeRed', { color: 0xff3b3b, emissive: 0xaa0000, emissiveIntensity: 1.0 });
-    const darkEye = this.stdMat('mEyeBlk', { color: 0x111111, roughness: 0.2 });
-
-    if (typeId === 'slime') {
-      const body = new THREE.Mesh(
-        new THREE.SphereGeometry(0.38, 10, 8),
-        this.stdMat('slimeMat', { color: info.color, roughness: 0.18, transparent: true, opacity: 0.9 }),
-      );
-      body.scale.set(1.1, 0.8, 1.1);
-      body.position.y = 0.26;
-      const e1 = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), darkEye);
-      e1.position.set(-0.14, 0.32, 0.32);
-      const e2 = e1.clone();
-      e2.position.x = 0.14;
-      bodyGroup.add(body, e1, e2);
-    } else if (typeId === 'goblin' || typeId === 'orc') {
-      const skin = this.stdMat(`mSkin_${typeId}`, { color: info.color, roughness: 0.8 });
-      const armor = this.stdMat('mArmor', { color: 0x4f3b28, roughness: 0.86 });
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.48, 0.28), armor);
-      torso.position.y = 0.42;
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.32, 0.3), skin);
-      head.position.y = 0.82;
-      const e1 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.05), eyeMat);
-      e1.position.set(-0.08, 0.84, 0.16);
-      const e2 = e1.clone();
-      e2.position.x = 0.08;
-      if (typeId === 'goblin') {
-        const l = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.22, 4), skin);
-        l.rotation.z = Math.PI / 2;
-        l.position.set(-0.26, 0.84, 0);
-        const r = l.clone();
-        r.rotation.z = -Math.PI / 2;
-        r.position.x = 0.26;
-        bodyGroup.add(l, r);
-      } else {
-        const t = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.14, 4), this.stdMat('ivory', { color: 0xf4eee0, roughness: 0.4 }));
-        t.position.set(-0.08, 0.72, 0.18);
-        const t2 = t.clone();
-        t2.position.x = 0.08;
-        bodyGroup.add(t, t2);
-      }
-      const wPivot = new THREE.Group();
-      wPivot.position.set(0.28, 0.5, 0.1);
-      const w = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.12), this.stdMat('bWood', { color: 0x6b4728, roughness: 0.9 }));
-      w.position.set(0.02, 0.12, 0.12);
-      w.rotation.x = 0.6;
-      wPivot.add(w);
-      bodyGroup.add(torso, head, e1, e2, wPivot);
-      g.userData.weaponPivot = wPivot;
-    } else if (typeId === 'skeleton') {
-      const bone = this.stdMat('ivory', { color: 0xf0eadb, roughness: 0.6 });
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.44, 0.2), bone);
-      rib.position.y = 0.46;
-      const skull = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.28), bone);
-      skull.position.y = 0.84;
-      const e1 = new THREE.Mesh(
-        new THREE.BoxGeometry(0.07, 0.07, 0.05),
-        this.stdMat('skelEye', { color: 0x63f2ff, emissive: 0x00b4d8, emissiveIntensity: 1.2 }),
-      );
-      e1.position.set(-0.07, 0.86, 0.15);
-      const e2 = e1.clone();
-      e2.position.x = 0.07;
-      const wPivot = new THREE.Group();
-      wPivot.position.set(0.26, 0.5, 0.12);
-      const sw = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.62, 0.08), this.stdMat('steel', { color: 0xcbd5e1, metalness: 0.88, roughness: 0.22 }));
-      sw.position.set(0.02, 0.16, 0.12);
-      sw.rotation.x = 0.5;
-      wPivot.add(sw);
-      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 6), this.stdMat('mArmor', { color: 0x4f3b28, roughness: 0.86 }));
-      sh.rotation.x = Math.PI / 2;
-      sh.position.set(-0.24, 0.5, 0.16);
-      bodyGroup.add(rib, skull, e1, e2, wPivot, sh);
-      g.userData.weaponPivot = wPivot;
-    } else if (typeId === 'yeti') {
-      const fur = this.stdMat('yetiFur', { color: 0xe6f3fc, roughness: 0.95 });
-      const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 0), fur);
-      body.scale.set(1.0, 1.18, 0.9);
-      body.position.y = 0.56;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), fur);
-      head.position.set(0, 1.05, 0.06);
-      const e1 = new THREE.Mesh(
-        new THREE.SphereGeometry(0.05, 5, 5),
-        this.stdMat('yetiEye', { color: 0x00d9ff, emissive: 0x0096c7, emissiveIntensity: 1.2 }),
-      );
-      e1.position.set(-0.09, 1.08, 0.28);
-      const e2 = e1.clone();
-      e2.position.x = 0.09;
-      const armL = new THREE.Group();
-      armL.position.set(-0.52, 0.82, 0.08);
-      const aL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.68, 0.22), fur);
-      aL.position.y = -0.26;
-      armL.add(aL);
-      const armR = new THREE.Group();
-      armR.position.set(0.52, 0.82, 0.08);
-      const aR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.68, 0.22), fur);
-      aR.position.y = -0.26;
-      armR.add(aR);
-      bodyGroup.add(body, head, e1, e2, armL, armR);
-      g.userData.armL = armL;
-      g.userData.armR = armR;
-    } else if (typeId === 'golem') {
-      const rm = this.stdMat('golemRock', { color: 0x6c7480, roughness: 0.92, flatShading: true });
-      const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48, 0), rm);
-      torso.position.y = 0.72;
-      torso.scale.set(1.2, 1.0, 0.95);
-      const core = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.18, 0),
-        this.stdMat('golemCore', { color: 0xffaa00, emissive: 0xff6a00, emissiveIntensity: 1.5 }),
-      );
-      core.position.set(0, 0.74, 0.36);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.26, 0.3), rm);
-      head.position.set(0, 1.24, 0.04);
-      const armL = new THREE.Group();
-      armL.position.set(-0.62, 0.92, 0.06);
-      const aL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.85, 0.32), rm);
-      aL.position.y = -0.32;
-      armL.add(aL);
-      const armR = new THREE.Group();
-      armR.position.set(0.62, 0.92, 0.06);
-      const aR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.85, 0.32), rm);
-      aR.position.y = -0.32;
-      armR.add(aR);
-      bodyGroup.add(torso, core, head, armL, armR);
-      g.userData.armL = armL;
-      g.userData.armR = armR;
-    } else {
+    {
       // Anatomical fire dragon. Ellipsoid body, sweeping tail, plated spine and articulated membrane wings.
       const scales=this.stdMat('dragScale', {color:0x733326,roughness:.74,metalness:.06});
       const belly=this.stdMat('dragBelly',{color:0xb88d54,roughness:.83});
