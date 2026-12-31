@@ -72,7 +72,7 @@ jobs:
 
           COMPILE_SDK=$(grep -Eo "compileSdkVersion\s*=\s*[0-9]+" android/variables.gradle 2>/dev/null | grep -Eo "[0-9]+" || true)
           if [ -z "$COMPILE_SDK" ]; then
-            COMPILE_SDK=$(grep -Eo "compileSdk\s*=\s*rootProject\.hasProperty[^:]*:\s*[0-9]+" node_modules/@capacitor/android/capacitor/build.gradle 2>/dev/null | grep -Eo "[0-9]+$" || echo "37")
+            COMPILE_SDK=$(grep -Eo "compileSdk\s*=\s*rootProject\.hasProperty[^:]*:\s*[0-9]+" node_modules/@capacitor/android/capacitor/build.gradle 2>/dev/null | grep -Eo "[0-9]+$" || echo "35")
           fi
           echo "Detected compileSdk=${COMPILE_SDK}"
 
@@ -100,8 +100,9 @@ jobs:
             if ! grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST"; then
               sed -i 's|<application|<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application|' "$MANIFEST"
             fi
-            if ! grep -q "androidx.core.content.FileProvider" "$MANIFEST"; then
-              sed -i 's|</application>|        <provider\n            android:name="androidx.core.content.FileProvider"\n            android:authorities="${applicationId}.fileprovider"\n            android:exported="false"\n            android:grantUriPermissions="true">\n            <meta-data\n                android:name="android.support.FILE_PROVIDER_PATHS"\n                android:resource="@xml/emfrw2_file_paths" />\n        </provider>\n    </application>|' "$MANIFEST"
+            # Use a dedicated authority (.emfrw2updater) so we never collide with Capacitor's built-in FileProvider.
+            if ! grep -q "emfrw2updater" "$MANIFEST"; then
+              sed -i 's|</application>|        <provider\n            android:name="androidx.core.content.FileProvider"\n            android:authorities="${applicationId}.emfrw2updater"\n            android:exported="false"\n            android:grantUriPermissions="true">\n            <meta-data\n                android:name="android.support.FILE_PROVIDER_PATHS"\n                android:resource="@xml/emfrw2_file_paths" />\n        </provider>\n    </application>|' "$MANIFEST"
             fi
           fi
 
@@ -152,7 +153,9 @@ jobs:
               private static boolean isAllowedHost(String host) {
                   if (host == null) return false;
                   String h = host.toLowerCase();
-                  return h.equals("github.com") || h.equals("objects.githubusercontent.com");
+                  return h.equals("github.com")
+                          || h.equals("objects.githubusercontent.com")
+                          || h.equals("release-assets.githubusercontent.com");
               }
 
               @PluginMethod
@@ -198,22 +201,24 @@ jobs:
                           for (int redirects = 0; redirects < 6; redirects++) {
                               URL url = new URL(currentUrl);
                               if (!"https".equalsIgnoreCase(url.getProtocol()) || !isAllowedHost(url.getHost())) {
-                                  call.reject("Blocked untrusted redirect host.");
+                                  call.reject("Blocked untrusted redirect host: " + url.getHost());
                                   return;
                               }
                               conn = (HttpURLConnection) url.openConnection();
                               conn.setInstanceFollowRedirects(false);
+                              conn.setRequestProperty("User-Agent", "EMFRW2-Android-Updater/1.0");
                               conn.setConnectTimeout(15000);
                               conn.setReadTimeout(30000);
                               int code = conn.getResponseCode();
                               if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                                   String loc = conn.getHeaderField("Location");
                                   conn.disconnect();
+                                  conn = null;
                                   if (loc == null || loc.isEmpty()) {
                                       call.reject("Invalid redirect response.");
                                       return;
                                   }
-                                  currentUrl = loc;
+                                  currentUrl = new URL(url, loc).toString();
                                   continue;
                               }
                               if (code != HttpURLConnection.HTTP_OK) {
@@ -230,6 +235,7 @@ jobs:
                           File dir = new File(getContext().getCacheDir(), "apk_updates");
                           if (!dir.exists()) dir.mkdirs();
                           File outFile = new File(dir, "EMFRW2-update.apk");
+                          if (outFile.exists()) outFile.delete();
                           in = conn.getInputStream();
                           out = new FileOutputStream(outFile);
                           byte[] buf = new byte[16384];
@@ -256,7 +262,7 @@ jobs:
 
                           Uri apkUri = FileProvider.getUriForFile(
                                   getContext(),
-                                  getContext().getPackageName() + ".fileprovider",
+                                  getContext().getPackageName() + ".emfrw2updater",
                                   outFile
                           );
                           Intent installIntent = new Intent(Intent.ACTION_VIEW);
@@ -294,7 +300,16 @@ jobs:
           }
           EOF
 
-      - name: Configure permanent signing key & monotonic versionCode
+      - name: Restore cached signing keystore (fallback when GitHub Secrets are unset)
+        id: cache_ks
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.emfrw2-signing
+          key: emfrw2-release-keystore-v1-${{ github.run_id }}
+          restore-keys: |
+            emfrw2-release-keystore-v1-
+
+      - name: Configure consistent release signing key & monotonic versionCode
         id: sign
         shell: bash
         env:
@@ -311,7 +326,46 @@ jobs:
 
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
             echo "$KEYSTORE_B64" | base64 --decode > android/app/release.keystore
-            cat >> "$GRADLE_FILE" <<'EOF'
+            echo "SIGN_MODE=secrets" >> "$GITHUB_ENV"
+            echo "KEY_MODE=secrets" >> "$GITHUB_OUTPUT"
+            echo "Using permanent GitHub Secrets release keystore."
+          else
+            mkdir -p "$HOME/.emfrw2-signing"
+            KS_FILE="$HOME/.emfrw2-signing/emfrw2-release.jks"
+            KS_ENV="$HOME/.emfrw2-signing/signing.env"
+            if [ ! -f "$KS_FILE" ] || [ ! -f "$KS_ENV" ]; then
+              RAND_PASS="$(openssl rand -hex 24)"
+              keytool -genkeypair -v \
+                -keystore "$KS_FILE" \
+                -alias emfrw2 \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -storepass "$RAND_PASS" \
+                -keypass "$RAND_PASS" \
+                -dname "CN=EMFRW2,O=Dinkar,C=NP"
+              cat > "$KS_ENV" <<ENVEOF
+          KEYSTORE_PASS=${RAND_PASS}
+          KEY_ALIAS=emfrw2
+          KEY_PASS=${RAND_PASS}
+          ENVEOF
+              chmod 600 "$KS_ENV" "$KS_FILE"
+              echo "Generated new consistent EMFRW2 release keystore and saved to Actions cache."
+            else
+              echo "Reusing existing cached EMFRW2 release keystore for conflict-free updates."
+            fi
+            cp "$KS_FILE" android/app/release.keystore
+            set -a
+            source "$KS_ENV"
+            set +a
+            echo "SIGN_MODE=cached" >> "$GITHUB_ENV"
+            echo "KEY_MODE=cached" >> "$GITHUB_OUTPUT"
+            echo "KEYSTORE_PASS=${KEYSTORE_PASS}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
+            echo "KEY_PASS=${KEY_PASS}" >> "$GITHUB_ENV"
+          fi
+
+          cat >> "$GRADLE_FILE" <<'EOF'
 
           android {
               signingConfigs {
@@ -320,6 +374,8 @@ jobs:
                       storePassword System.getenv("KEYSTORE_PASS")
                       keyAlias System.getenv("KEY_ALIAS")
                       keyPassword System.getenv("KEY_PASS")
+                      enableV1Signing true
+                      enableV2Signing true
                   }
               }
               buildTypes {
@@ -330,43 +386,45 @@ jobs:
               }
           }
           EOF
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "apk_file=EMFRW2-release.apk" >> "$GITHUB_OUTPUT"
-            echo "Configured permanent release signing key for conflict-free in-place updates."
-          else
-            {
-              echo "## ❌ Unsigned Debug APK Blocked (Prevents Package Conflict Errors)"
-              echo ""
-              echo "GitHub Actions refused to build \`EMFRW2-debug.apk\` because random runner debug keys ALWAYS cause **\"App not installed as package conflicts with an existing package\"** on Android updates."
-              echo ""
-              echo "### One-Time Permanent Signing Setup (Takes 2 Minutes)"
-              echo "1. Run this command once on your PC/Mac (replace \`CHANGE_ME\` with strong passwords you save safely):"
-              echo '   ```bash'
-              echo '   keytool -genkeypair -v -keystore emfrw2-release.jks -alias emfrw2 -keyalg RSA -keysize 2048 -validity 10000 -storepass CHANGE_ME -keypass CHANGE_ME -dname "CN=EMFRW2,O=Dinkar,C=NP"'
-              echo '   base64 -w 0 emfrw2-release.jks > emfrw2-release.jks.b64'
-              echo '   ```'
-              echo "2. Open **GitHub Repo → Settings → Secrets and variables → Actions → New repository secret** and add all 4 secrets:"
-              echo "   - \`ANDROID_KEYSTORE_BASE64\` = contents of \`emfrw2-release.jks.b64\`"
-              echo "   - \`ANDROID_KEYSTORE_PASSWORD\` = your keystore password"
-              echo "   - \`ANDROID_KEY_ALIAS\` = \`emfrw2\`"
-              echo "   - \`ANDROID_KEY_PASSWORD\` = your key password"
-              echo "3. Re-run this workflow. It will publish permanently signed \`EMFRW2-release.apk\`."
-              echo "4. Uninstall any old \`EMFRW2-debug.apk\` **once**, install the new \`EMFRW2-release.apk\`, and every future update will install cleanly in place forever."
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::Missing permanent signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Unsigned debug APK builds are blocked to permanently stop package conflict errors. See Job Summary for the 2-minute setup guide."
-            exit 1
-          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "apk_file=EMFRW2-release.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Build permanently signed Release APK
+      - name: Save cached signing keystore (keeps same key across future builds)
+        if: steps.sign.outputs.KEY_MODE == 'cached'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.emfrw2-signing
+          key: emfrw2-release-keystore-v1-${{ github.run_id }}
+
+      - name: Build signed Release APK
         working-directory: android
         env:
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || env.KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || env.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD || env.KEY_PASS }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk ../EMFRW2-release.apk
+
+      - name: Verify APK signature & write Job Summary
+        shell: bash
+        run: |
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs EMFRW2-release.apk | tee /tmp/apk-cert.txt
+          else
+            ls -lh EMFRW2-release.apk
+          fi
+          {
+            echo "## ✅ EMFRW2 Signed APK Built (${{ steps.ver.outputs.tag }})"
+            echo "- **File:** \`EMFRW2-release.apk\` (versionCode \`${{ steps.ver.outputs.version_code }}\`)"
+            echo "- **Signing mode:** \`${{ steps.sign.outputs.KEY_MODE }}\` (v1 + v2 enabled for Android 7–16 in-place auto-updates)"
+            if [ "${{ steps.sign.outputs.KEY_MODE }}" = "cached" ]; then
+              echo ""
+              echo "> **Tip (Optional Permanent Lock):** GitHub Actions automatically reused/cached a consistent release keystore so this build succeeds and updates cleanly in place without package conflicts. For permanent backup (surviving 7+ days without builds), you can optionally add the 4 GitHub Secrets (\`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, \`ANDROID_KEY_PASSWORD\`) in **Settings → Secrets → Actions**."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package APK & auto-update version.json
         run: |
@@ -385,7 +443,7 @@ jobs:
             "apkFile": "${APK_FILE}",
             "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/${APK_FILE}",
             "releaseUrl": "https://github.com/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}",
-            "notes": "EMFRW2 permanently signed Android APK build #${{ github.run_number }} — Developed by Dinkar."
+            "notes": "EMFRW2 signed Android APK build #${{ github.run_number }} — Developed by Dinkar."
           }
           EOF
           cat version.json
@@ -408,8 +466,8 @@ jobs:
             ## Empire of the Rising Towers (EMFRW2) — ${{ steps.ver.outputs.tag }}
             **Developed by Dinkar**
 
-            - Build `#${{ github.run_number }}` · Signed permanently: `true`
-            - Download **`${{ steps.sign.outputs.apk_file }}`** below (updates in place with zero conflict).
+            - Build `#${{ github.run_number }}` · Signed: `true` (v1 + v2)
+            - Download **`${{ steps.sign.outputs.apk_file }}`** below (in-game auto-update downloads and installs in place!).
           make_latest: true
           files: |
             ${{ steps.sign.outputs.apk_file }}

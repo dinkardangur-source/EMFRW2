@@ -71,7 +71,11 @@ export function isSafeGithubUrl(url: string | null | undefined, slug?: string): 
   try {
     const u = new URL(url);
     if (u.protocol !== 'https:') return false;
-    if (u.hostname !== 'github.com' && u.hostname !== 'objects.githubusercontent.com') return false;
+    if (
+      u.hostname !== 'github.com' &&
+      u.hostname !== 'objects.githubusercontent.com' &&
+      u.hostname !== 'release-assets.githubusercontent.com'
+    ) return false;
     if (slug && u.hostname === 'github.com') {
       return u.pathname.toLowerCase().startsWith(`/${slug.toLowerCase()}/`);
     }

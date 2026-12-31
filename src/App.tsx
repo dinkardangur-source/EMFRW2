@@ -1359,7 +1359,8 @@ export default function App() {
           (pct) => setUpdateProgress(pct >= 0 ? pct : null),
         );
         if (outcome.mode === 'needs_permission') {
-          showToast('Enable "Allow from this source" once to install updates in place.');
+          autoUpdateStartedTagRef.current = null;
+          showToast('Enable "Allow from this source" once — return to EMFRW2 and the update will download automatically.');
         } else if (outcome.mode === 'native_started') {
           showToast('Update downloaded! Tap Install to upgrade without losing data.');
         } else {
@@ -1397,12 +1398,20 @@ export default function App() {
     };
   }, []);
 
-  // On native Android APKs, automatically start downloading newer signed updates once per tag.
+  // On native Android APKs, automatically start (or resume after permission grant) newer signed updates.
   useEffect(() => {
     if (!isNativeApk || !availableUpdate?.isNewer || !availableUpdate.apkUrl || availableUpdate.isDebugApk) return;
-    if (autoUpdateStartedTagRef.current === availableUpdate.tagName) return;
-    autoUpdateStartedTagRef.current = availableUpdate.tagName;
-    void handleInstallUpdate(availableUpdate);
+    const maybeStart = () => {
+      if (autoUpdateStartedTagRef.current === availableUpdate.tagName) return;
+      autoUpdateStartedTagRef.current = availableUpdate.tagName;
+      void handleInstallUpdate(availableUpdate);
+    };
+    maybeStart();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') maybeStart();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   }, [availableUpdate, handleInstallUpdate, isNativeApk]);
 
   const scheduleCloudSave = useCallback((payload: SavePayload) => {
