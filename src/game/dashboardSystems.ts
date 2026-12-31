@@ -7,7 +7,7 @@ export const DASHBOARD_STORAGE_KEY = 'empire_of_2048_dashboards_v1';
 
 // ───────────────────────────── RESEARCH LAB ─────────────────────────────
 
-export type ResearchCategory = 'technology' | 'economy' | 'military' | 'defense' | 'alliance';
+export type ResearchCategory = 'battle' | 'production' | 'advanced' | 'technology' | 'economy' | 'military' | 'defense' | 'alliance';
 
 export interface TechNodeDef {
   id: string;
@@ -45,6 +45,9 @@ export interface TechNodeDef {
 }
 
 export const RESEARCH_CATEGORIES: Array<{ id: ResearchCategory; label: string }> = [
+  { id: 'battle', label: 'Battle' },
+  { id: 'production', label: 'Production' },
+  { id: 'advanced', label: 'Advanced' },
   { id: 'technology', label: 'Technology' },
   { id: 'economy', label: 'Economy' },
   { id: 'military', label: 'Military' },
@@ -480,6 +483,110 @@ export const TECH_NODES: TechNodeDef[] = [
     iconKey: 'coins',
     advisorTip: 'Combined with Storage House upgrades, never lose surplus goods.',
   },
+
+  // Advanced Counter-Matchup Branch (Academy tree matching Image 2)
+  {
+    id: 'adv_inf_hp_vs_arc',
+    category: 'advanced',
+    name: 'Infantry HP vs Archer',
+    desc: 'Hardened brass shields raise Magar Infantry HP against Limbu arrows.',
+    effectUnit: 'Troop HP',
+    perLevelPct: 4,
+    maxLevel: 10,
+    col: 1,
+    row: 0,
+    prereq: 'resource_yield_1',
+    baseGold: 70,
+    baseCrystal: 6,
+    baseDurationSec: 80,
+    iconKey: 'heart',
+    advisorTip: 'Shielded infantry advance cleanly through archer volleys.',
+  },
+  {
+    id: 'adv_inf_def_vs_arc',
+    category: 'advanced',
+    name: 'Infantry DEF vs Archer',
+    desc: 'Angled pagoda breastplates deflect piercing arrow strikes.',
+    effectUnit: 'Troop DEF',
+    perLevelPct: 4,
+    maxLevel: 10,
+    col: 2,
+    row: 0,
+    prereq: 'adv_inf_hp_vs_arc',
+    baseGold: 95,
+    baseCrystal: 8,
+    baseDurationSec: 105,
+    iconKey: 'shield',
+    advisorTip: 'Pair with Infantry HP vs Archer to counter ranged garrisons.',
+  },
+  {
+    id: 'adv_arc_hp_vs_cav',
+    category: 'advanced',
+    name: 'Archer HP vs Cavalry',
+    desc: 'Bamboo barricades protect Limbu Archers from cavalry charges.',
+    effectUnit: 'Troop HP',
+    perLevelPct: 4,
+    maxLevel: 10,
+    col: 1,
+    row: 1,
+    prereq: 'resource_yield_1',
+    baseGold: 70,
+    baseCrystal: 6,
+    baseDurationSec: 80,
+    iconKey: 'bow',
+    advisorTip: 'Barricaded archers survive longer against rushing riders.',
+  },
+  {
+    id: 'adv_arc_def_vs_cav',
+    category: 'advanced',
+    name: 'Archer DEF vs Cavalry',
+    desc: 'Braced pikes behind bowmen blunt mounted Thakuri lances.',
+    effectUnit: 'Troop DEF',
+    perLevelPct: 4,
+    maxLevel: 10,
+    col: 2,
+    row: 1,
+    prereq: 'adv_arc_hp_vs_cav',
+    baseGold: 95,
+    baseCrystal: 8,
+    baseDurationSec: 105,
+    iconKey: 'shield',
+    advisorTip: 'Essential defense when guarding shrine chokepoints.',
+  },
+  {
+    id: 'adv_cav_hp_vs_inf',
+    category: 'advanced',
+    name: 'Cavalry HP vs Infantry',
+    desc: 'Heavy highland saddles fortify Thakuri mounts in melee clashes.',
+    effectUnit: 'Troop HP',
+    perLevelPct: 4,
+    maxLevel: 10,
+    col: 1,
+    row: 2,
+    prereq: 'resource_yield_1',
+    baseGold: 70,
+    baseCrystal: 6,
+    baseDurationSec: 80,
+    iconKey: 'heart',
+    advisorTip: 'Keeps cavalry charges alive deep behind enemy lines.',
+  },
+  {
+    id: 'adv_cav_def_vs_inf',
+    category: 'advanced',
+    name: 'Cavalry DEF vs Infantry',
+    desc: 'Steel greaves shield riders from khukuri counter-strikes.',
+    effectUnit: 'Troop DEF',
+    perLevelPct: 4,
+    maxLevel: 10,
+    col: 2,
+    row: 2,
+    prereq: 'adv_cav_hp_vs_inf',
+    baseGold: 95,
+    baseCrystal: 8,
+    baseDurationSec: 105,
+    iconKey: 'shield',
+    advisorTip: 'Turns mounted flanks into devastating breakthroughs.',
+  },
 ];
 
 export interface ResearchQueueJob {
@@ -567,6 +674,15 @@ export function computeResearchBonuses(levels: Record<string, number>): Research
     }
   }
   return out;
+}
+
+export function computeAcademyPower(levels: Record<string, number>, labLevel: number): number {
+  let techPts = 0;
+  for (const n of TECH_NODES) {
+    const lv = Math.max(0, levels[n.id] || 0);
+    techPts += lv * (n.category === 'advanced' ? 140 : 85);
+  }
+  return Math.max(0, labLevel) * 180 + techPts;
 }
 
 // ───────────────────────────── STORAGE HOUSE ─────────────────────────────

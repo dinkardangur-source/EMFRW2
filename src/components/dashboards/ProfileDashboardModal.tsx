@@ -18,6 +18,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
+  APK_SIGNING_SETUP_STEPS,
   APP_BUILD,
   APP_VERSION,
   DEFAULT_GITHUB_REPO,
@@ -103,6 +104,7 @@ export function ProfileDashboardModal({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(initialRelease);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [showSigningGuide, setShowSigningGuide] = useState(Boolean(initialRelease?.isDebugApk));
 
   useEffect(() => {
     setTab(initialTab);
@@ -710,7 +712,15 @@ export function ProfileDashboardModal({
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {releaseInfo.apkUrl ? (
+                        {releaseInfo.isDebugApk ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowSigningGuide(true)}
+                            className="rounded-lg px-3 py-1.5 bg-rose-900/80 border border-rose-400/70 text-[11px] font-bold text-rose-100 whitespace-nowrap cursor-pointer"
+                          >
+                            Debug Key — Fix
+                          </button>
+                        ) : releaseInfo.apkUrl ? (
                           <button
                             type="button"
                             onClick={() => { void downloadAndInstallApk(releaseInfo.apkUrl!, 'EMFRW2-release.apk'); }}
@@ -730,6 +740,29 @@ export function ProfileDashboardModal({
                           </a>
                         )}
                       </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowSigningGuide((v) => !v)}
+                      className="text-[10.5px] font-semibold text-[#7dd3fc] hover:underline cursor-pointer"
+                    >
+                      {showSigningGuide ? 'Hide Package Conflict Fix Guide' : 'Getting "package conflicts" error? View fix guide'}
+                    </button>
+                  </div>
+
+                  {showSigningGuide && (
+                    <div className="rounded-lg bg-[#1c1010]/90 border border-rose-400/50 p-2.5 text-[10.5px] text-rose-100 leading-relaxed flex flex-col gap-1">
+                      <div className="font-bold text-[#fde047]">
+                        Why package conflict happens &amp; permanent fix:
+                      </div>
+                      <ol className="list-decimal list-inside space-y-0.5 text-rose-100/95">
+                        {APK_SIGNING_SETUP_STEPS.map((step, i) => (
+                          <li key={i}>{step}</li>
+                        ))}
+                      </ol>
                     </div>
                   )}
                 </div>

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {
+  APK_SIGNING_SETUP_STEPS,
   compareVersions,
   formatBytesMb,
+  isDebugApkAsset,
   isSafeGithubUrl,
   normalizeRepoSlug,
   pickPreferredApkAsset,
@@ -28,5 +30,10 @@ const preferred = pickPreferredApkAsset([
 assert.equal(preferred?.name, 'EMFRW2-release.apk');
 assert.equal(isSafeGithubUrl('https://github.com/dinkardangur-source/EMFRW2/releases/download/v1/EMFRW2-release.apk', 'dinkardangur-source/EMFRW2'), true);
 assert.equal(isSafeGithubUrl('https://evil.example.com/app.apk'), false);
+
+assert.equal(isDebugApkAsset('EMFRW2-debug.apk'), true);
+assert.equal(isDebugApkAsset('https://github.com/dinkardangur-source/EMFRW2/releases/download/v1/EMFRW2-debug.apk'), true);
+assert.equal(isDebugApkAsset('EMFRW2-release.apk'), false);
+assert.ok(APK_SIGNING_SETUP_STEPS.length >= 4);
 
 console.log('appUpdates tests passed!');

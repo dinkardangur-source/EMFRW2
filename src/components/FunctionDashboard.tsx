@@ -210,11 +210,12 @@ export function FunctionDashboard({ snap, dash, engine, initialTab = 'functions'
                 <div className="grid grid-cols-3 gap-1.5">
                   {([
                     ['profile', 'Profile', 'kingdom'],
-                    ['research', 'Research', 'research'],
+                    ['research', 'Academy', 'research'],
                     ['storage', 'Storage', 'storage'],
                     ['shop', 'Carvern Shop', 'trading'],
                     ['summon', 'Summon', 'gift'],
                     ['barracks', 'Barracks', 'troops'],
+                    ['alliance', 'Alliance', 'alliance'],
                   ] as const).map(([id, label, icon]) => (
                     <button
                       key={id}
@@ -259,6 +260,8 @@ export function FunctionDashboard({ snap, dash, engine, initialTab = 'functions'
                         onOpenModal('shop');
                       } else if (onOpenModal && l.id === 'summon_house') {
                         onOpenModal('summon');
+                      } else if (onOpenModal && l.id === 'alliance_hall') {
+                        onOpenModal('alliance');
                       } else {
                         engine.focusKingdomLandmark(l.id);
                         onClose();

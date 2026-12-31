@@ -24,6 +24,8 @@ import { SummonHouseModal } from './components/dashboards/SummonHouseModal';
 import { BarracksModal } from './components/dashboards/BarracksModal';
 import { ProfileDashboardModal, ProfileTabId } from './components/dashboards/ProfileDashboardModal';
 import { CourtShortcutsModal, CourtShortcutView } from './components/dashboards/CourtShortcutsModal';
+import { AllianceModal } from './components/dashboards/AllianceModal';
+import { AllianceState, readAllianceState, writeAllianceState } from './game/allianceSystems';
 import { AdminConsoleModal } from './components/AdminConsoleModal';
 import { BannedLockScreen } from './components/BannedLockScreen';
 import {
@@ -254,6 +256,7 @@ export default function App() {
   const [courtShortcut, setCourtShortcut] = useState<CourtShortcutView | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabId>('profile');
   const [dash, setDash] = useState<DashboardState>(() => readDashboardState());
+  const [alliance, setAlliance] = useState<AllianceState>(() => readAllianceState());
   const [bookmarks, setBookmarks] = useState<MapBookmark[]>(() => readBookmarks());
   const [rewards, setRewards] = useState<RewardsState>(() => readRewardsState());
   const [mail, setMail] = useState<MailItem[]>(() => readMailState());
@@ -351,10 +354,22 @@ export default function App() {
     setActiveModal(modal);
   }, [closeAllOverlays]);
 
-  // Automatically pop open the full ornate modal when clicking a Kingdom building landmark!
+  // Automatically pop open the full ornate modal when clicking a Kingdom building landmark or Barracks plot!
   useEffect(() => {
     const sel = snap.selected;
-    if (!sel || sel.kind !== 'kingdom_landmark' || !sel.landmarkId) {
+    if (!sel) {
+      lastAutoOpenedSelRef.current = '';
+      return;
+    }
+    if ((sel.kind === 'kingdom_plot' || sel.kind === 'building') && sel.buildingType === 'barracks') {
+      const pKey = `plot:barracks:${sel.id}`;
+      if (lastAutoOpenedSelRef.current !== pKey) {
+        lastAutoOpenedSelRef.current = pKey;
+        openModal('barracks');
+      }
+      return;
+    }
+    if (sel.kind !== 'kingdom_landmark' || !sel.landmarkId) {
       lastAutoOpenedSelRef.current = '';
       return;
     }
@@ -366,7 +381,12 @@ export default function App() {
     else if (sel.landmarkId === 'storage_house') openModal('storage');
     else if (sel.landmarkId === 'caravan_shop') openModal('shop');
     else if (sel.landmarkId === 'summon_house') openModal('summon');
+    else if (sel.landmarkId === 'alliance_hall') openModal('alliance');
   }, [snap.selected, openModal]);
+
+  useEffect(() => {
+    writeAllianceState(alliance);
+  }, [alliance]);
 
   const appendChatMessage = useCallback((msg: ChatMessage, countUnread = false) => {
     setChatMessages((prev) => [...prev.slice(-79), msg]);
@@ -1249,6 +1269,10 @@ export default function App() {
   const handleInstallUpdate = useCallback(
     async (release: ReleaseInfo) => {
       if (!release.apkUrl || updateBusy) return;
+      if (release.isDebugApk) {
+        showToast('Blocked unsigned debug APK to prevent package conflict errors. Add GitHub signing secrets first.');
+        return;
+      }
       setUpdateBusy(true);
       setUpdateProgress(isNativeApk ? 0 : null);
       try {
@@ -1298,7 +1322,7 @@ export default function App() {
 
   // On native Android APKs, automatically start downloading newer signed updates once per tag.
   useEffect(() => {
-    if (!isNativeApk || !availableUpdate?.isNewer || !availableUpdate.apkUrl) return;
+    if (!isNativeApk || !availableUpdate?.isNewer || !availableUpdate.apkUrl || availableUpdate.isDebugApk) return;
     if (autoUpdateStartedTagRef.current === availableUpdate.tagName) return;
     autoUpdateStartedTagRef.current = availableUpdate.tagName;
     void handleInstallUpdate(availableUpdate);
@@ -1959,6 +1983,28 @@ export default function App() {
               <FantasyIcon name="world_map" size={22} />
               <span className="text-[8.5px] font-bold text-[#ffe49c]">Atlas</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sfx.init();
+                openModal('alliance');
+              }}
+              className={`relative rounded-lg px-1 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none cursor-pointer ${
+                activeModal === 'alliance' ? 'ornate-btn-active' : 'ornate-btn'
+              }`}
+              aria-label="Open Alliance Hub"
+              aria-pressed={activeModal === 'alliance'}
+              title={alliance.joined ? 'Alliance Hub (10 Core Nepalese Tabs)' : 'Join or Create Alliance (1st time FREE)'}
+            >
+              <FantasyIcon name="alliance" size={22} />
+              <span className="text-[8.5px] font-bold text-[#ffe49c]">Alliance</span>
+              {alliance.joined && alliance.gifts.some((g) => !g.claimed) && (
+                <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#dc2626] border border-[#ffe49c] font-mono-num text-[8px] font-bold text-white flex items-center justify-center">
+                  {alliance.gifts.filter((g) => !g.claimed).length}
+                </span>
+              )}
+            </button>
           </nav>
 
           {/* Bottom-right Mainland Dock: Quest, Inventory & Report (compact icon-up, text-down row) */}
@@ -2146,6 +2192,45 @@ export default function App() {
               onBackupNow={() => { void handleBackupNow(); }}
               initialRelease={availableUpdate}
               onOpenAdmin={() => setShowAdminConsole(true)}
+              onClose={() => setActiveModal(null)}
+            />
+          )}
+          {activeModal === 'alliance' && (
+            <AllianceModal
+              snap={snap}
+              dash={dash}
+              engine={engineRef.current}
+              alliance={alliance}
+              isSignedIn={Boolean(user)}
+              onUpdateAlliance={setAlliance}
+              onSyncAllianceName={(name) => {
+                setDash((prev) => ({ ...prev, profile: { ...prev.profile, allianceName: name } }));
+              }}
+              onSpendResources={(cost) => engineRef.current?.spendResources(cost) ?? false}
+              onGrantReward={(res, items) => {
+                if (res) engineRef.current?.grantRewardBundle(res, 'Alliance reward');
+                if (items) {
+                  setDash((prev) => {
+                    const inv = { ...prev.inventory };
+                    for (const [k, v] of Object.entries(items)) {
+                      inv[k] = (inv[k] || 0) + v;
+                    }
+                    return { ...prev, inventory: inv };
+                  });
+                }
+              }}
+              onAssistActiveTimers={() => {
+                setDash((prev) => ({
+                  ...prev,
+                  researchQueue: prev.researchQueue
+                    ? { ...prev.researchQueue, endsAt: Math.max(Date.now(), prev.researchQueue.endsAt - 30_000) }
+                    : null,
+                  buildingTimer: prev.buildingTimer
+                    ? { ...prev.buildingTimer, endsAt: Math.max(Date.now(), prev.buildingTimer.endsAt - 30_000) }
+                    : null,
+                }));
+              }}
+              onToast={showToast}
               onClose={() => setActiveModal(null)}
             />
           )}

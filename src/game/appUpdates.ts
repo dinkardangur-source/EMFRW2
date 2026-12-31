@@ -32,6 +32,19 @@ export interface ReleaseInfo {
   apkSizeBytes: number;
   htmlUrl: string;
   isNewer: boolean;
+  isDebugApk?: boolean;
+}
+
+export const APK_SIGNING_SETUP_STEPS: string[] = [
+  'Run keytool once to create emfrw2-release.jks (alias: emfrw2) and base64-encode it.',
+  'In GitHub Repo → Settings → Secrets → Actions, add: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.',
+  'Run the Android APK workflow again so it builds a permanently signed EMFRW2-release.apk (debug APKs are now blocked).',
+  'Uninstall any old EMFRW2-debug.apk once, install EMFRW2-release.apk, and future updates install in place with zero conflict.',
+];
+
+export function isDebugApkAsset(nameOrUrl: string | null | undefined): boolean {
+  if (!nameOrUrl) return false;
+  return nameOrUrl.toLowerCase().includes('debug');
 }
 
 export type UpdateCheckResult =
@@ -244,6 +257,7 @@ async function checkRawVersionManifest(
       apkFile?: string;
       apkUrl?: string;
       releaseUrl?: string;
+      signed?: boolean;
     };
     const version = (data.version || data.tag || '').trim().replace(/^v/i, '');
     if (!version) return null;
@@ -267,6 +281,7 @@ async function checkRawVersionManifest(
         apkSizeBytes: 0,
         htmlUrl: safeHtml,
         isNewer: compareVersions(version, currentVersion) > 0,
+        isDebugApk: data.signed === false || isDebugApkAsset(apkFile) || isDebugApkAsset(safeApk),
       },
     };
   } catch {
@@ -335,6 +350,7 @@ export async function checkLatestGithubRelease(
         apkSizeBytes: Number(apkAsset?.size) || 0,
         htmlUrl: safeHtml,
         isNewer: compareVersions(version, currentVersion) > 0,
+        isDebugApk: isDebugApkAsset(apkAsset?.name) || isDebugApkAsset(safeApk),
       },
     };
   } catch {

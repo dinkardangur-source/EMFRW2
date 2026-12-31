@@ -35,7 +35,7 @@ import {
 
 const TROOP_ORDER: TroopType[] = ['magar', 'limbu', 'thakuri'];
 
-export type BuildingModalId = 'research' | 'storage' | 'shop' | 'summon' | 'barracks' | 'profile';
+export type BuildingModalId = 'research' | 'storage' | 'shop' | 'summon' | 'barracks' | 'profile' | 'alliance';
 
 interface KingdomPanelProps {
   sel: SelectedSnapshot;

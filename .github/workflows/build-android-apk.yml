@@ -334,12 +334,30 @@ jobs:
             echo "apk_file=EMFRW2-release.apk" >> "$GITHUB_OUTPUT"
             echo "Configured permanent release signing key for conflict-free in-place updates."
           else
-            echo "::warning::Permanent signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not set yet. Falling back to debug APK — add those 4 secrets in GitHub Settings to eliminate package conflict errors permanently!"
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "apk_file=EMFRW2-debug.apk" >> "$GITHUB_OUTPUT"
+            {
+              echo "## ❌ Unsigned Debug APK Blocked (Prevents Package Conflict Errors)"
+              echo ""
+              echo "GitHub Actions refused to build \`EMFRW2-debug.apk\` because random runner debug keys ALWAYS cause **\"App not installed as package conflicts with an existing package\"** on Android updates."
+              echo ""
+              echo "### One-Time Permanent Signing Setup (Takes 2 Minutes)"
+              echo "1. Run this command once on your PC/Mac (replace \`CHANGE_ME\` with strong passwords you save safely):"
+              echo '   ```bash'
+              echo '   keytool -genkeypair -v -keystore emfrw2-release.jks -alias emfrw2 -keyalg RSA -keysize 2048 -validity 10000 -storepass CHANGE_ME -keypass CHANGE_ME -dname "CN=EMFRW2,O=Dinkar,C=NP"'
+              echo '   base64 -w 0 emfrw2-release.jks > emfrw2-release.jks.b64'
+              echo '   ```'
+              echo "2. Open **GitHub Repo → Settings → Secrets and variables → Actions → New repository secret** and add all 4 secrets:"
+              echo "   - \`ANDROID_KEYSTORE_BASE64\` = contents of \`emfrw2-release.jks.b64\`"
+              echo "   - \`ANDROID_KEYSTORE_PASSWORD\` = your keystore password"
+              echo "   - \`ANDROID_KEY_ALIAS\` = \`emfrw2\`"
+              echo "   - \`ANDROID_KEY_PASSWORD\` = your key password"
+              echo "3. Re-run this workflow. It will publish permanently signed \`EMFRW2-release.apk\`."
+              echo "4. Uninstall any old \`EMFRW2-debug.apk\` **once**, install the new \`EMFRW2-release.apk\`, and every future update will install cleanly in place forever."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing permanent signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Unsigned debug APK builds are blocked to permanently stop package conflict errors. See Job Summary for the 2-minute setup guide."
+            exit 1
           fi
 
-      - name: Build signed Release APK (or Debug fallback)
+      - name: Build permanently signed Release APK
         working-directory: android
         env:
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -347,13 +365,8 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
-            ./gradlew assembleRelease --no-daemon
-            cp app/build/outputs/apk/release/app-release.apk ../EMFRW2-release.apk
-          else
-            ./gradlew assembleDebug --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk ../EMFRW2-debug.apk
-          fi
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../EMFRW2-release.apk
 
       - name: Package APK & auto-update version.json
         run: |
@@ -366,13 +379,13 @@ jobs:
             "versionCode": ${{ steps.ver.outputs.version_code }},
             "tag": "${{ steps.ver.outputs.tag }}",
             "build": ${{ github.run_number }},
-            "signed": ${{ steps.sign.outputs.signed }},
+            "signed": true,
             "builtAt": "${{ steps.ver.outputs.built_at }}",
             "repo": "${{ github.repository }}",
             "apkFile": "${APK_FILE}",
             "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/${APK_FILE}",
             "releaseUrl": "https://github.com/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}",
-            "notes": "EMFRW2 Android APK build #${{ github.run_number }} (signed=${{ steps.sign.outputs.signed }}) — Developed by Dinkar."
+            "notes": "EMFRW2 permanently signed Android APK build #${{ github.run_number }} — Developed by Dinkar."
           }
           EOF
           cat version.json
@@ -390,13 +403,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: "EMFRW2 ${{ steps.ver.outputs.tag }} — Android APK"
+          name: "EMFRW2 ${{ steps.ver.outputs.tag }} — Signed Android APK"
           body: |
             ## Empire of the Rising Towers (EMFRW2) — ${{ steps.ver.outputs.tag }}
             **Developed by Dinkar**
 
-            - Build `#${{ github.run_number }}` · Signed permanently: `${{ steps.sign.outputs.signed }}`
-            - Download **`${{ steps.sign.outputs.apk_file }}`** below (updates in place with zero conflict when signed permanently).
+            - Build `#${{ github.run_number }}` · Signed permanently: `true`
+            - Download **`${{ steps.sign.outputs.apk_file }}`** below (updates in place with zero conflict).
           make_latest: true
           files: |
             ${{ steps.sign.outputs.apk_file }}
