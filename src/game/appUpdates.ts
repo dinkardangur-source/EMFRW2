@@ -30,6 +30,8 @@ export interface ReleaseInfo {
   publishedAt: string;
   apkUrl: string | null;
   apkSizeBytes: number;
+  webBundleUrl?: string | null;
+  webBundleSizeBytes?: number;
   htmlUrl: string;
   isNewer: boolean;
   isDebugApk?: boolean;
@@ -156,20 +158,74 @@ export function formatBytesMb(bytes: number): string {
 }
 
 interface ApkUpdaterPlugin {
+  getOtaState?(): Promise<{ serverBasePath: string; otaVersion: string; apkVersion: string; hasOta?: boolean }>;
+  downloadAndApplyOta?(opts: { url: string; version: string }): Promise<{ applied?: boolean; version?: string; path?: string }>;
   canInstallPackages(): Promise<{ allowed: boolean }>;
   openInstallPermissionSettings(): Promise<void>;
   downloadAndInstall(opts: { url: string }): Promise<{ started?: boolean; needsPermission?: boolean }>;
   addListener(
     eventName: 'downloadProgress',
-    cb: (data: { percent: number; receivedBytes: number; totalBytes: number }) => void,
+    cb: (data: { percent: number; receivedBytes?: number; totalBytes?: number; stage?: string }) => void,
   ): Promise<{ remove: () => Promise<void> }>;
 }
 
 const ApkUpdater = registerPlugin<ApkUpdaterPlugin>('ApkUpdater');
 
 export interface NativeUpdateOutcome {
-  mode: 'native_started' | 'needs_permission' | 'browser_download';
+  mode: 'ota_applied' | 'native_started' | 'needs_permission' | 'browser_download';
   error?: string;
+}
+
+export async function getEffectiveAppVersion(fallbackVersion: string = APP_VERSION): Promise<string> {
+  if (!Capacitor.isNativePlatform()) return fallbackVersion;
+  try {
+    const state = await ApkUpdater.getOtaState?.();
+    if (state?.otaVersion && compareVersions(state.otaVersion, fallbackVersion) > 0) {
+      return state.otaVersion;
+    }
+    if (state?.apkVersion && compareVersions(state.apkVersion, fallbackVersion) > 0) {
+      return state.apkVersion;
+    }
+  } catch {
+    // Older pre-OTA APKs don't implement getOtaState
+  }
+  return fallbackVersion;
+}
+
+/**
+ * Downloads and activates a live web bundle (EMFRW2-web.zip) directly inside the game
+ * via Capacitor's native setServerBasePath — ZERO APK reinstall & ZERO package conflicts.
+ */
+export async function applyInGameOtaUpdate(
+  url: string,
+  version: string,
+  onProgress?: (percent: number) => void,
+): Promise<{ mode: 'ota_applied' | 'unsupported' | 'failed'; error?: string }> {
+  if (!Capacitor.isNativePlatform()) return { mode: 'unsupported' };
+  if (!isSafeGithubUrl(url)) return { mode: 'failed', error: 'Blocked unsafe OTA bundle URL.' };
+  let listenerHandle: { remove: () => Promise<void> } | null = null;
+  try {
+    const state = await ApkUpdater.getOtaState?.();
+    if (!state?.hasOta) return { mode: 'unsupported' };
+    if (onProgress) {
+      listenerHandle = await ApkUpdater.addListener('downloadProgress', (ev) => {
+        if (typeof ev.percent === 'number') onProgress(ev.percent);
+      });
+    }
+    const res = await ApkUpdater.downloadAndApplyOta?.({ url, version });
+    if (res?.applied) return { mode: 'ota_applied' };
+    return { mode: 'failed', error: 'OTA bundle did not activate.' };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.toLowerCase().includes('not implemented') || msg.toLowerCase().includes('does not have')) {
+      return { mode: 'unsupported', error: msg };
+    }
+    return { mode: 'failed', error: msg };
+  } finally {
+    if (listenerHandle) {
+      void listenerHandle.remove().catch(() => {});
+    }
+  }
 }
 
 export function triggerApkDownload(url: string, fileName = 'EMFRW2-release.apk'): void {
@@ -244,6 +300,14 @@ export function pickPreferredApkAsset(
   return apks.find((a) => (a.name || '').toLowerCase().includes('release')) || apks[0];
 }
 
+export function pickPreferredWebBundleAsset(
+  assets: Array<{ name?: string; size?: number; browser_download_url?: string }>,
+): { name?: string; size?: number; browser_download_url?: string } | null {
+  const zips = assets.filter((a) => (a.name || '').toLowerCase().endsWith('.zip'));
+  if (!zips.length) return null;
+  return zips.find((a) => (a.name || '').toLowerCase().includes('emfrw2-web')) || zips[0];
+}
+
 async function checkRawVersionManifest(
   slug: string,
   currentVersion: string,
@@ -260,6 +324,8 @@ async function checkRawVersionManifest(
       builtAt?: string;
       apkFile?: string;
       apkUrl?: string;
+      webBundleFile?: string;
+      webBundleUrl?: string;
       releaseUrl?: string;
       signed?: boolean;
     };
@@ -270,6 +336,11 @@ async function checkRawVersionManifest(
     const safeApk = isSafeGithubUrl(data.apkUrl, slug)
       ? data.apkUrl
       : `https://github.com/${slug}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(apkFile)}`;
+    const safeBundle = isSafeGithubUrl(data.webBundleUrl, slug)
+      ? data.webBundleUrl
+      : data.webBundleFile
+        ? `https://github.com/${slug}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(data.webBundleFile)}`
+        : null;
     const safeHtml = isSafeGithubUrl(data.releaseUrl, slug)
       ? data.releaseUrl
       : `https://github.com/${slug}/releases/tag/${encodeURIComponent(tagName)}`;
@@ -283,6 +354,8 @@ async function checkRawVersionManifest(
         publishedAt: data.builtAt || '',
         apkUrl: safeApk,
         apkSizeBytes: 0,
+        webBundleUrl: safeBundle,
+        webBundleSizeBytes: 0,
         htmlUrl: safeHtml,
         isNewer: compareVersions(version, currentVersion) > 0,
         isDebugApk: data.signed === false || isDebugApkAsset(apkFile) || isDebugApkAsset(safeApk),
@@ -335,8 +408,12 @@ export async function checkLatestGithubRelease(
     const version = tagName.replace(/^v/i, '') || currentVersion;
     const assets = Array.isArray(data.assets) ? data.assets : [];
     const apkAsset = pickPreferredApkAsset(assets);
+    const bundleAsset = pickPreferredWebBundleAsset(assets);
     const safeApk = isSafeGithubUrl(apkAsset?.browser_download_url, slug)
       ? apkAsset!.browser_download_url!
+      : null;
+    const safeBundle = isSafeGithubUrl(bundleAsset?.browser_download_url, slug)
+      ? bundleAsset!.browser_download_url!
       : null;
     const safeHtml = isSafeGithubUrl(data.html_url, slug)
       ? data.html_url
@@ -352,6 +429,8 @@ export async function checkLatestGithubRelease(
         publishedAt: data.published_at || '',
         apkUrl: safeApk,
         apkSizeBytes: Number(apkAsset?.size) || 0,
+        webBundleUrl: safeBundle,
+        webBundleSizeBytes: Number(bundleAsset?.size) || 0,
         htmlUrl: safeHtml,
         isNewer: compareVersions(version, currentVersion) > 0,
         isDebugApk: isDebugApkAsset(apkAsset?.name) || isDebugApkAsset(safeApk),

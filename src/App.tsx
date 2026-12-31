@@ -77,9 +77,11 @@ import {
 import {
   APP_VERSION,
   ReleaseInfo,
+  applyInGameOtaUpdate,
   checkLatestGithubRelease,
   downloadAndInstallApk,
   formatBytesMb,
+  getEffectiveAppVersion,
   readUpdateConfig,
   shouldAutoCheck,
   writeUpdateConfig,
@@ -292,6 +294,7 @@ export default function App() {
   const [backupInfo, setBackupInfo] = useState<UserBackupRecord | null>(() => readLocalBackupRecord());
   const [backupBusy, setBackupBusy] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<ReleaseInfo | null>(null);
+  const [currentAppVersion, setCurrentAppVersion] = useState<string>(APP_VERSION);
   const [dismissedUpdateTag, setDismissedUpdateTag] = useState<string | null>(() => readUpdateConfig().dismissedTag || null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
@@ -1345,9 +1348,36 @@ export default function App() {
 
   const handleInstallUpdate = useCallback(
     async (release: ReleaseInfo) => {
-      if (!release.apkUrl || updateBusy) return;
+      if (updateBusy) return;
+      // Layer 1: True in-game OTA update (EMFRW2-web.zip) — zero APK reinstall, zero package conflict!
+      if (isNativeApk && release.webBundleUrl) {
+        setUpdateBusy(true);
+        setUpdateProgress(0);
+        try {
+          const ota = await applyInGameOtaUpdate(
+            release.webBundleUrl,
+            release.version,
+            (pct) => setUpdateProgress(pct >= 0 ? pct : null),
+          );
+          if (ota.mode === 'ota_applied') {
+            showToast(`Updated inside game to ${release.tagName}! Reloading...`);
+            window.setTimeout(() => window.location.reload(), 1100);
+            return;
+          }
+          if (ota.mode === 'failed' && !release.apkUrl) {
+            showToast(`In-game update failed: ${ota.error || 'Please retry.'}`);
+            return;
+          }
+        } finally {
+          setUpdateBusy(false);
+          setUpdateProgress(null);
+        }
+      }
+
+      // Layer 2: Fallback to signed APK download/installer for older pre-OTA APKs or web downloads.
+      if (!release.apkUrl) return;
       if (release.isDebugApk) {
-        showToast('Blocked unsigned debug APK to prevent package conflict errors. Add GitHub signing secrets first.');
+        showToast('Old debug APK detected — uninstall old EMFRW2 once, then install the signed Release APK from GitHub.');
         return;
       }
       setUpdateBusy(true);
@@ -1381,7 +1411,9 @@ export default function App() {
       const cfg = readUpdateConfig();
       if (!cfg.autoCheck) return;
       if (!force && !shouldAutoCheck(cfg)) return;
-      const res = await checkLatestGithubRelease(cfg.repo, APP_VERSION);
+      const effectiveVer = await getEffectiveAppVersion(APP_VERSION);
+      if (active) setCurrentAppVersion(effectiveVer);
+      const res = await checkLatestGithubRelease(cfg.repo, effectiveVer);
       writeUpdateConfig({ ...cfg, lastCheckedAt: Date.now() });
       if (active && res.ok) {
         setAvailableUpdate(res.release);
@@ -1398,9 +1430,10 @@ export default function App() {
     };
   }, []);
 
-  // On native Android APKs, automatically start (or resume after permission grant) newer signed updates.
+  // On native Android APKs, automatically download & apply newer updates inside the game.
   useEffect(() => {
-    if (!isNativeApk || !availableUpdate?.isNewer || !availableUpdate.apkUrl || availableUpdate.isDebugApk) return;
+    if (!isNativeApk || !availableUpdate?.isNewer) return;
+    if (!availableUpdate.webBundleUrl && (!availableUpdate.apkUrl || availableUpdate.isDebugApk)) return;
     const maybeStart = () => {
       if (autoUpdateStartedTagRef.current === availableUpdate.tagName) return;
       autoUpdateStartedTagRef.current = availableUpdate.tagName;
@@ -2418,14 +2451,20 @@ export default function App() {
           <Download className="w-4 h-4 text-[#fde047] shrink-0 animate-bounce" />
           <div className="min-w-0 leading-tight">
             <div className="font-display text-[11.5px] font-bold text-[#ffe49c] whitespace-nowrap">
-              Update {availableUpdate.tagName} Available
+              {isNativeApk && availableUpdate.webBundleUrl
+                ? `In-Game Update ${availableUpdate.tagName}`
+                : `Update ${availableUpdate.tagName} Available`}
             </div>
             <div className="text-[9.5px] text-[#e5cfa8] font-mono-num truncate">
-              v{APP_VERSION} → v{availableUpdate.version}
-              {availableUpdate.apkSizeBytes > 0 ? ` · ${formatBytesMb(availableUpdate.apkSizeBytes)}` : ''}
+              v{currentAppVersion} → v{availableUpdate.version}
+              {availableUpdate.webBundleSizeBytes && isNativeApk
+                ? ` · ${formatBytesMb(availableUpdate.webBundleSizeBytes)}`
+                : availableUpdate.apkSizeBytes > 0
+                  ? ` · ${formatBytesMb(availableUpdate.apkSizeBytes)}`
+                  : ''}
             </div>
           </div>
-          {availableUpdate.apkUrl ? (
+          {availableUpdate.webBundleUrl || availableUpdate.apkUrl ? (
             <button
               type="button"
               disabled={updateBusy}
@@ -2437,7 +2476,7 @@ export default function App() {
                 {updateBusy
                   ? updateProgress !== null
                     ? `${updateProgress}%`
-                    : 'Downloading...'
+                    : 'Updating...'
                   : 'Update Now'}
               </span>
             </button>

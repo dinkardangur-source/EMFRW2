@@ -50,6 +50,11 @@ jobs:
           VITE_GITHUB_REPO: ${{ github.repository || 'dinkardangur-source/EMFRW2' }}
         run: npm run build
 
+      - name: Package in-game OTA web bundle (EMFRW2-web.zip)
+        run: |
+          cd dist && zip -r -q ../EMFRW2-web.zip . && cd ..
+          ls -lh EMFRW2-web.zip
+
       - name: Initialize & sync Capacitor Android project
         run: |
           if [ ! -d "android" ]; then
@@ -86,7 +91,7 @@ jobs:
             echo "Warning: sdkmanager not found; continuing with preinstalled SDK at ${SDK_DIR}"
           fi
 
-      - name: Configure manifest, FileProvider & native in-app APK updater plugin
+      - name: Configure manifest, FileProvider & native in-game OTA + APK updater plugin
         shell: bash
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
@@ -132,7 +137,10 @@ jobs:
           cat > "${PLUGIN_DIR}/ApkUpdaterPlugin.java" <<'EOF'
           package com.dinkar.emfrw2;
 
+          import android.app.Activity;
           import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageInfo;
           import android.net.Uri;
           import android.os.Build;
           import android.provider.Settings;
@@ -142,20 +150,224 @@ jobs:
           import com.getcapacitor.PluginCall;
           import com.getcapacitor.PluginMethod;
           import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.BufferedInputStream;
           import java.io.File;
+          import java.io.FileInputStream;
           import java.io.FileOutputStream;
           import java.io.InputStream;
           import java.net.HttpURLConnection;
           import java.net.URL;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipInputStream;
 
           @CapacitorPlugin(name = "ApkUpdater")
           public class ApkUpdaterPlugin extends Plugin {
+              public static final String CAP_PREFS = "CapWebViewSettings";
+              public static final String KEY_SERVER_PATH = "serverBasePath";
+              public static final String KEY_OTA_VERSION = "emfrw2OtaVersion";
+              public static final String KEY_OTA_APK_VERSION = "emfrw2OtaApkVersion";
+
               private static boolean isAllowedHost(String host) {
                   if (host == null) return false;
                   String h = host.toLowerCase();
                   return h.equals("github.com")
                           || h.equals("objects.githubusercontent.com")
                           || h.equals("release-assets.githubusercontent.com");
+              }
+
+              private HttpURLConnection openGithubUrl(String rawUrl) throws Exception {
+                  String currentUrl = rawUrl;
+                  for (int redirects = 0; redirects < 6; redirects++) {
+                      URL url = new URL(currentUrl);
+                      if (!"https".equalsIgnoreCase(url.getProtocol()) || !isAllowedHost(url.getHost())) {
+                          throw new SecurityException("Blocked untrusted redirect host: " + url.getHost());
+                      }
+                      HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                      conn.setInstanceFollowRedirects(false);
+                      conn.setRequestProperty("User-Agent", "EMFRW2-Android-Updater/2.0");
+                      conn.setConnectTimeout(15000);
+                      conn.setReadTimeout(30000);
+                      int code = conn.getResponseCode();
+                      if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                          String loc = conn.getHeaderField("Location");
+                          conn.disconnect();
+                          if (loc == null || loc.isEmpty()) {
+                              throw new Exception("Invalid redirect response.");
+                          }
+                          currentUrl = new URL(url, loc).toString();
+                          continue;
+                      }
+                      if (code != HttpURLConnection.HTTP_OK) {
+                          conn.disconnect();
+                          throw new Exception("Download failed with HTTP " + code);
+                      }
+                      return conn;
+                  }
+                  throw new Exception("Too many redirects while downloading update.");
+              }
+
+              private String getApkVersionName() {
+                  try {
+                      PackageInfo info = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+                      return info.versionName != null ? info.versionName : "1.0.0";
+                  } catch (Exception ignored) {
+                      return "1.0.0";
+                  }
+              }
+
+              private static void deleteRecursive(File f) {
+                  if (f == null || !f.exists()) return;
+                  if (f.isDirectory()) {
+                      File[] children = f.listFiles();
+                      if (children != null) {
+                          for (File c : children) deleteRecursive(c);
+                      }
+                  }
+                  f.delete();
+              }
+
+              @PluginMethod
+              public void getOtaState(PluginCall call) {
+                  SharedPreferences prefs = getContext().getSharedPreferences(CAP_PREFS, Activity.MODE_PRIVATE);
+                  JSObject res = new JSObject();
+                  res.put("serverBasePath", prefs.getString(KEY_SERVER_PATH, ""));
+                  res.put("otaVersion", prefs.getString(KEY_OTA_VERSION, ""));
+                  res.put("apkVersion", getApkVersionName());
+                  res.put("hasOta", true);
+                  call.resolve(res);
+              }
+
+              @PluginMethod
+              public void downloadAndApplyOta(PluginCall call) {
+                  String rawUrl = call.getString("url", "");
+                  String version = call.getString("version", "");
+                  if (rawUrl == null || !rawUrl.startsWith("https://")) {
+                      call.reject("Only HTTPS GitHub bundle URLs are allowed.");
+                      return;
+                  }
+                  String safeVer = (version == null ? "latest" : version).replaceAll("[^a-zA-Z0-9._-]", "");
+                  if (safeVer.isEmpty()) safeVer = "latest";
+                  final String bundleTag = safeVer;
+
+                  new Thread(() -> {
+                      HttpURLConnection conn = null;
+                      InputStream in = null;
+                      FileOutputStream out = null;
+                      File zipFile = null;
+                      File stageDir = null;
+                      try {
+                          conn = openGithubUrl(rawUrl);
+                          long total = conn.getContentLengthLong();
+                          File rootDir = new File(getContext().getFilesDir(), "ota_bundles");
+                          if (!rootDir.exists()) rootDir.mkdirs();
+
+                          zipFile = new File(getContext().getCacheDir(), "EMFRW2-web-" + bundleTag + ".zip");
+                          if (zipFile.exists()) zipFile.delete();
+
+                          in = conn.getInputStream();
+                          out = new FileOutputStream(zipFile);
+                          byte[] buf = new byte[16384];
+                          long received = 0;
+                          int lastPct = -1;
+                          int n;
+                          while ((n = in.read(buf)) != -1) {
+                              out.write(buf, 0, n);
+                              received += n;
+                              int pct = total > 0 ? (int) Math.min(95, (received * 95) / total) : -1;
+                              if (pct != lastPct) {
+                                  lastPct = pct;
+                                  JSObject prog = new JSObject();
+                                  prog.put("percent", pct);
+                                  prog.put("receivedBytes", received);
+                                  prog.put("totalBytes", total);
+                                  prog.put("stage", "download");
+                                  notifyListeners("downloadProgress", prog);
+                              }
+                          }
+                          out.flush();
+                          out.close(); out = null;
+                          in.close(); in = null;
+                          conn.disconnect(); conn = null;
+
+                          // Extract safely into a fresh staging directory with Zip Slip protection.
+                          stageDir = new File(rootDir, "v-" + bundleTag + "-" + System.currentTimeMillis());
+                          if (!stageDir.exists()) stageDir.mkdirs();
+                          String canonicalRoot = stageDir.getCanonicalPath() + File.separator;
+
+                          try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
+                              ZipEntry entry;
+                              while ((entry = zis.getNextEntry()) != null) {
+                                  String entryName = entry.getName();
+                                  File outEntry = new File(stageDir, entryName);
+                                  String canonicalEntry = outEntry.getCanonicalPath();
+                                  if (!canonicalEntry.startsWith(canonicalRoot)) {
+                                      throw new SecurityException("Blocked unsafe zip path: " + entryName);
+                                  }
+                                  if (entry.isDirectory()) {
+                                      if (!outEntry.exists()) outEntry.mkdirs();
+                                  } else {
+                                      File parent = outEntry.getParentFile();
+                                      if (parent != null && !parent.exists()) parent.mkdirs();
+                                      try (FileOutputStream fos = new FileOutputStream(outEntry)) {
+                                          int len;
+                                          while ((len = zis.read(buf)) != -1) {
+                                              fos.write(buf, 0, len);
+                                          }
+                                      }
+                                  }
+                                  zis.closeEntry();
+                              }
+                          }
+
+                          File indexFile = new File(stageDir, "index.html");
+                          if (!indexFile.exists() || indexFile.length() == 0) {
+                              throw new Exception("Downloaded bundle is missing index.html.");
+                          }
+
+                          // Persist new active serverBasePath BEFORE switching the live WebView.
+                          final String newPath = stageDir.getAbsolutePath();
+                          SharedPreferences prefs = getContext().getSharedPreferences(CAP_PREFS, Activity.MODE_PRIVATE);
+                          prefs.edit()
+                                  .putString(KEY_SERVER_PATH, newPath)
+                                  .putString(KEY_OTA_VERSION, version != null ? version : bundleTag)
+                                  .putString(KEY_OTA_APK_VERSION, getApkVersionName())
+                                  .apply();
+
+                          // Clean up old OTA bundle folders (keep only the newly activated one).
+                          File[] existing = rootDir.listFiles();
+                          if (existing != null) {
+                              for (File f : existing) {
+                                  if (!f.getAbsolutePath().equals(newPath)) {
+                                      deleteRecursive(f);
+                                  }
+                              }
+                          }
+                          if (zipFile.exists()) zipFile.delete();
+
+                          JSObject doneProg = new JSObject();
+                          doneProg.put("percent", 100);
+                          doneProg.put("stage", "ready");
+                          notifyListeners("downloadProgress", doneProg);
+
+                          final String finalVersion = version != null ? version : bundleTag;
+                          getActivity().runOnUiThread(() -> {
+                              getBridge().setServerBasePath(newPath);
+                              JSObject ok = new JSObject();
+                              ok.put("applied", true);
+                              ok.put("version", finalVersion);
+                              ok.put("path", newPath);
+                              call.resolve(ok);
+                          });
+                      } catch (Exception ex) {
+                          if (stageDir != null) deleteRecursive(stageDir);
+                          if (zipFile != null && zipFile.exists()) zipFile.delete();
+                          call.reject("In-game OTA update failed: " + ex.getMessage());
+                      } finally {
+                          try { if (out != null) out.close(); } catch (Exception ignored) {}
+                          try { if (in != null) in.close(); } catch (Exception ignored) {}
+                          if (conn != null) conn.disconnect();
+                      }
+                  }).start();
               }
 
               @PluginMethod
@@ -197,40 +409,7 @@ jobs:
                       InputStream in = null;
                       FileOutputStream out = null;
                       try {
-                          String currentUrl = rawUrl;
-                          for (int redirects = 0; redirects < 6; redirects++) {
-                              URL url = new URL(currentUrl);
-                              if (!"https".equalsIgnoreCase(url.getProtocol()) || !isAllowedHost(url.getHost())) {
-                                  call.reject("Blocked untrusted redirect host: " + url.getHost());
-                                  return;
-                              }
-                              conn = (HttpURLConnection) url.openConnection();
-                              conn.setInstanceFollowRedirects(false);
-                              conn.setRequestProperty("User-Agent", "EMFRW2-Android-Updater/1.0");
-                              conn.setConnectTimeout(15000);
-                              conn.setReadTimeout(30000);
-                              int code = conn.getResponseCode();
-                              if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                                  String loc = conn.getHeaderField("Location");
-                                  conn.disconnect();
-                                  conn = null;
-                                  if (loc == null || loc.isEmpty()) {
-                                      call.reject("Invalid redirect response.");
-                                      return;
-                                  }
-                                  currentUrl = new URL(url, loc).toString();
-                                  continue;
-                              }
-                              if (code != HttpURLConnection.HTTP_OK) {
-                                  call.reject("Download failed with HTTP " + code);
-                                  return;
-                              }
-                              break;
-                          }
-                          if (conn == null) {
-                              call.reject("Could not connect to GitHub.");
-                              return;
-                          }
+                          conn = openGithubUrl(rawUrl);
                           long total = conn.getContentLengthLong();
                           File dir = new File(getContext().getCacheDir(), "apk_updates");
                           if (!dir.exists()) dir.mkdirs();
@@ -288,12 +467,38 @@ jobs:
           cat > "${PLUGIN_DIR}/MainActivity.java" <<'EOF'
           package com.dinkar.emfrw2;
 
+          import android.app.Activity;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageInfo;
           import android.os.Bundle;
           import com.getcapacitor.BridgeActivity;
+          import java.io.File;
 
           public class MainActivity extends BridgeActivity {
               @Override
               public void onCreate(Bundle savedInstanceState) {
+                  // Self-heal OTA bundle pointer before Capacitor boots the WebView.
+                  try {
+                      SharedPreferences prefs = getSharedPreferences(ApkUpdaterPlugin.CAP_PREFS, Activity.MODE_PRIVATE);
+                      String savedPath = prefs.getString(ApkUpdaterPlugin.KEY_SERVER_PATH, "");
+                      String otaForApk = prefs.getString(ApkUpdaterPlugin.KEY_OTA_APK_VERSION, "");
+                      String apkVer = "1.0.0";
+                      try {
+                          PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                          if (info.versionName != null) apkVer = info.versionName;
+                      } catch (Exception ignored) {}
+                      if (savedPath != null && !savedPath.isEmpty()) {
+                          File indexFile = new File(savedPath, "index.html");
+                          boolean apkUpgraded = !otaForApk.isEmpty() && !otaForApk.equals(apkVer);
+                          if (!indexFile.exists() || indexFile.length() == 0 || apkUpgraded) {
+                              prefs.edit()
+                                      .remove(ApkUpdaterPlugin.KEY_SERVER_PATH)
+                                      .remove(ApkUpdaterPlugin.KEY_OTA_VERSION)
+                                      .remove(ApkUpdaterPlugin.KEY_OTA_APK_VERSION)
+                                      .apply();
+                          }
+                      }
+                  } catch (Exception ignored) {}
                   registerPlugin(ApkUpdaterPlugin.class);
                   super.onCreate(savedInstanceState);
               }
@@ -417,13 +622,10 @@ jobs:
             ls -lh EMFRW2-release.apk
           fi
           {
-            echo "## ✅ EMFRW2 Signed APK Built (${{ steps.ver.outputs.tag }})"
-            echo "- **File:** \`EMFRW2-release.apk\` (versionCode \`${{ steps.ver.outputs.version_code }}\`)"
-            echo "- **Signing mode:** \`${{ steps.sign.outputs.KEY_MODE }}\` (v1 + v2 enabled for Android 7–16 in-place auto-updates)"
-            if [ "${{ steps.sign.outputs.KEY_MODE }}" = "cached" ]; then
-              echo ""
-              echo "> **Tip (Optional Permanent Lock):** GitHub Actions automatically reused/cached a consistent release keystore so this build succeeds and updates cleanly in place without package conflicts. For permanent backup (surviving 7+ days without builds), you can optionally add the 4 GitHub Secrets (\`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, \`ANDROID_KEY_PASSWORD\`) in **Settings → Secrets → Actions**."
-            fi
+            echo "## ✅ EMFRW2 Signed APK + In-Game OTA Bundle Built (${{ steps.ver.outputs.tag }})"
+            echo "- **APK:** \`EMFRW2-release.apk\` (versionCode \`${{ steps.ver.outputs.version_code }}\`)"
+            echo "- **In-Game OTA Bundle:** \`EMFRW2-web.zip\` (updates automatically inside the game with zero APK conflict!)"
+            echo "- **Signing mode:** \`${{ steps.sign.outputs.KEY_MODE }}\` (v1 + v2 enabled for Android 7–16)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package APK & auto-update version.json
@@ -438,22 +640,26 @@ jobs:
             "tag": "${{ steps.ver.outputs.tag }}",
             "build": ${{ github.run_number }},
             "signed": true,
+            "otaEnabled": true,
             "builtAt": "${{ steps.ver.outputs.built_at }}",
             "repo": "${{ github.repository }}",
             "apkFile": "${APK_FILE}",
             "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/${APK_FILE}",
+            "webBundleFile": "EMFRW2-web.zip",
+            "webBundleUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/EMFRW2-web.zip",
             "releaseUrl": "https://github.com/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}",
-            "notes": "EMFRW2 signed Android APK build #${{ github.run_number }} — Developed by Dinkar."
+            "notes": "EMFRW2 signed APK + live in-game OTA update build #${{ github.run_number }} — Developed by Dinkar."
           }
           EOF
           cat version.json
 
-      - name: Upload EMFRW2 APK & version.json Artifact
+      - name: Upload EMFRW2 APK, OTA Bundle & version.json Artifact
         uses: actions/upload-artifact@v4
         with:
           name: EMFRW2-Android-APK
           path: |
             ${{ steps.sign.outputs.apk_file }}
+            EMFRW2-web.zip
             version.json
           retention-days: 90
 
@@ -461,14 +667,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: "EMFRW2 ${{ steps.ver.outputs.tag }} — Signed Android APK"
+          name: "EMFRW2 ${{ steps.ver.outputs.tag }} — Signed APK + Live OTA Update"
           body: |
             ## Empire of the Rising Towers (EMFRW2) — ${{ steps.ver.outputs.tag }}
             **Developed by Dinkar**
 
-            - Build `#${{ github.run_number }}` · Signed: `true` (v1 + v2)
-            - Download **`${{ steps.sign.outputs.apk_file }}`** below (in-game auto-update downloads and installs in place!).
+            - Build `#${{ github.run_number }}` · Signed: `true` (v1 + v2) · **Live In-Game OTA Enabled**
+            - Download **`${{ steps.sign.outputs.apk_file }}`** below once (uninstall any old `EMFRW2-debug.apk` once first). Every future update downloads and applies **inside the game automatically** via `EMFRW2-web.zip`!
           make_latest: true
           files: |
             ${{ steps.sign.outputs.apk_file }}
+            EMFRW2-web.zip
             version.json

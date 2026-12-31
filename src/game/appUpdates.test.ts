@@ -7,6 +7,7 @@ import {
   isSafeGithubUrl,
   normalizeRepoSlug,
   pickPreferredApkAsset,
+  pickPreferredWebBundleAsset,
 } from './appUpdates';
 
 assert.equal(compareVersions('v1.0.12', '1.0.2'), 1, '1.0.12 should be newer than 1.0.2');
@@ -28,7 +29,16 @@ const preferred = pickPreferredApkAsset([
   { name: 'EMFRW2-release.apk', size: 120, browser_download_url: 'https://github.com/dinkardangur-source/EMFRW2/releases/download/v1.0.2/EMFRW2-release.apk' },
 ]);
 assert.equal(preferred?.name, 'EMFRW2-release.apk');
+
+const bundle = pickPreferredWebBundleAsset([
+  { name: 'other.zip', size: 50, browser_download_url: 'https://github.com/dinkardangur-source/EMFRW2/releases/download/v1.0.2/other.zip' },
+  { name: 'EMFRW2-web.zip', size: 2500000, browser_download_url: 'https://github.com/dinkardangur-source/EMFRW2/releases/download/v1.0.2/EMFRW2-web.zip' },
+]);
+assert.equal(bundle?.name, 'EMFRW2-web.zip');
+
 assert.equal(isSafeGithubUrl('https://github.com/dinkardangur-source/EMFRW2/releases/download/v1/EMFRW2-release.apk', 'dinkardangur-source/EMFRW2'), true);
+assert.equal(isSafeGithubUrl('https://release-assets.githubusercontent.com/github-production-release-asset/12345'), true);
+assert.equal(isSafeGithubUrl('https://objects.githubusercontent.com/github-production-release-asset/12345'), true);
 assert.equal(isSafeGithubUrl('https://evil.example.com/app.apk'), false);
 
 assert.equal(isDebugApkAsset('EMFRW2-debug.apk'), true);
