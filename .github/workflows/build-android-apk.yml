@@ -50,8 +50,22 @@ jobs:
           VITE_GITHUB_REPO: ${{ github.repository || 'dinkardangur-source/EMFRW2' }}
         run: npm run build
 
-      - name: Package in-game OTA web bundle (EMFRW2-web.zip)
+      - name: Strip unused uploads & package lightweight OTA web bundle (EMFRW2-web.zip)
+        shell: bash
         run: |
+          # Strip unused chat/screenshot uploads from CI build output only (repo files stay intact),
+          # keeping all referenced game audio, troop sheets, and ui-icons so both APK and OTA stay small.
+          if [ -d "dist/assets/aistudio" ]; then
+            KEEP_LIST="Magar_Infantry_Animation_Sheet_e4a88c7b.png Limbu_Archer_Animation_Reference_Sheet_40aad62f.png Thakuri_Cavalry_Animation_Sheet_cef2e83e.png himalayan_theme_1cd4e3c5.ogg coronation_fanfare_0c849b80.ogg sfx_bell_677bf7fc.wav sfx_build_1234c878.wav sfx_click_67efea78.wav sfx_combat_53009f7a.wav sfx_diplomacy_9a089440.wav sfx_khukuri_7fb401b3.wav sfx_march_bc6e0ded.wav sfx_victory_5948e46a.wav"
+            for f in dist/assets/aistudio/*; do
+              [ -f "$f" ] || continue
+              base="$(basename "$f")"
+              if ! echo " $KEEP_LIST " | grep -q " $base "; then
+                rm -f "$f"
+              fi
+            done
+          fi
+          rm -f EMFRW2-web.zip
           cd dist && zip -r -q ../EMFRW2-web.zip . && cd ..
           ls -lh EMFRW2-web.zip
 
@@ -138,9 +152,12 @@ jobs:
           package com.dinkar.emfrw2;
 
           import android.app.Activity;
+          import android.content.ClipData;
           import android.content.Intent;
           import android.content.SharedPreferences;
           import android.content.pm.PackageInfo;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
           import android.net.Uri;
           import android.os.Build;
           import android.provider.Settings;
@@ -157,6 +174,8 @@ jobs:
           import java.io.InputStream;
           import java.net.HttpURLConnection;
           import java.net.URL;
+          import java.util.List;
+          import java.util.concurrent.atomic.AtomicBoolean;
           import java.util.zip.ZipEntry;
           import java.util.zip.ZipInputStream;
 
@@ -166,6 +185,7 @@ jobs:
               public static final String KEY_SERVER_PATH = "serverBasePath";
               public static final String KEY_OTA_VERSION = "emfrw2OtaVersion";
               public static final String KEY_OTA_APK_VERSION = "emfrw2OtaApkVersion";
+              private static final AtomicBoolean DOWNLOAD_LOCK = new AtomicBoolean(false);
 
               private static boolean isAllowedHost(String host) {
                   if (host == null) return false;
@@ -173,6 +193,19 @@ jobs:
                   return h.equals("github.com")
                           || h.equals("objects.githubusercontent.com")
                           || h.equals("release-assets.githubusercontent.com");
+              }
+
+              private static boolean hasZipMagic(File file) {
+                  if (file == null || !file.exists() || file.length() < 4) return false;
+                  try (FileInputStream fis = new FileInputStream(file)) {
+                      int b0 = fis.read();
+                      int b1 = fis.read();
+                      int b2 = fis.read();
+                      int b3 = fis.read();
+                      return b0 == 0x50 && b1 == 0x4B && b2 == 0x03 && b3 == 0x04;
+                  } catch (Exception ignored) {
+                      return false;
+                  }
               }
 
               private HttpURLConnection openGithubUrl(String rawUrl) throws Exception {
@@ -184,9 +217,10 @@ jobs:
                       }
                       HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                       conn.setInstanceFollowRedirects(false);
-                      conn.setRequestProperty("User-Agent", "EMFRW2-Android-Updater/2.0");
-                      conn.setConnectTimeout(15000);
-                      conn.setReadTimeout(30000);
+                      conn.setRequestProperty("User-Agent", "EMFRW2-Android-Updater/2.1");
+                      conn.setRequestProperty("Connection", "close");
+                      conn.setConnectTimeout(20000);
+                      conn.setReadTimeout(90000);
                       int code = conn.getResponseCode();
                       if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                           String loc = conn.getHeaderField("Location");
@@ -245,6 +279,10 @@ jobs:
                       call.reject("Only HTTPS GitHub bundle URLs are allowed.");
                       return;
                   }
+                  if (!DOWNLOAD_LOCK.compareAndSet(false, true)) {
+                      call.reject("Another update download is already running.");
+                      return;
+                  }
                   String safeVer = (version == null ? "latest" : version).replaceAll("[^a-zA-Z0-9._-]", "");
                   if (safeVer.isEmpty()) safeVer = "latest";
                   final String bundleTag = safeVer;
@@ -253,7 +291,7 @@ jobs:
                       HttpURLConnection conn = null;
                       InputStream in = null;
                       FileOutputStream out = null;
-                      File zipFile = null;
+                      File partFile = null;
                       File stageDir = null;
                       try {
                           conn = openGithubUrl(rawUrl);
@@ -261,11 +299,11 @@ jobs:
                           File rootDir = new File(getContext().getFilesDir(), "ota_bundles");
                           if (!rootDir.exists()) rootDir.mkdirs();
 
-                          zipFile = new File(getContext().getCacheDir(), "EMFRW2-web-" + bundleTag + ".zip");
-                          if (zipFile.exists()) zipFile.delete();
+                          partFile = new File(getContext().getCacheDir(), "EMFRW2-web-" + bundleTag + ".zip.part");
+                          if (partFile.exists()) partFile.delete();
 
                           in = conn.getInputStream();
-                          out = new FileOutputStream(zipFile);
+                          out = new FileOutputStream(partFile);
                           byte[] buf = new byte[16384];
                           long received = 0;
                           int lastPct = -1;
@@ -289,12 +327,19 @@ jobs:
                           in.close(); in = null;
                           conn.disconnect(); conn = null;
 
+                          if (total > 0 && received != total) {
+                              throw new Exception("Incomplete OTA download (" + received + "/" + total + " bytes).");
+                          }
+                          if (!hasZipMagic(partFile)) {
+                              throw new Exception("Downloaded OTA bundle is corrupted.");
+                          }
+
                           // Extract safely into a fresh staging directory with Zip Slip protection.
                           stageDir = new File(rootDir, "v-" + bundleTag + "-" + System.currentTimeMillis());
                           if (!stageDir.exists()) stageDir.mkdirs();
                           String canonicalRoot = stageDir.getCanonicalPath() + File.separator;
 
-                          try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
+                          try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(partFile)))) {
                               ZipEntry entry;
                               while ((entry = zis.getNextEntry()) != null) {
                                   String entryName = entry.getName();
@@ -324,7 +369,6 @@ jobs:
                               throw new Exception("Downloaded bundle is missing index.html.");
                           }
 
-                          // Persist new active serverBasePath BEFORE switching the live WebView.
                           final String newPath = stageDir.getAbsolutePath();
                           SharedPreferences prefs = getContext().getSharedPreferences(CAP_PREFS, Activity.MODE_PRIVATE);
                           prefs.edit()
@@ -333,7 +377,6 @@ jobs:
                                   .putString(KEY_OTA_APK_VERSION, getApkVersionName())
                                   .apply();
 
-                          // Clean up old OTA bundle folders (keep only the newly activated one).
                           File[] existing = rootDir.listFiles();
                           if (existing != null) {
                               for (File f : existing) {
@@ -342,7 +385,7 @@ jobs:
                                   }
                               }
                           }
-                          if (zipFile.exists()) zipFile.delete();
+                          if (partFile.exists()) partFile.delete();
 
                           JSObject doneProg = new JSObject();
                           doneProg.put("percent", 100);
@@ -360,12 +403,13 @@ jobs:
                           });
                       } catch (Exception ex) {
                           if (stageDir != null) deleteRecursive(stageDir);
-                          if (zipFile != null && zipFile.exists()) zipFile.delete();
+                          if (partFile != null && partFile.exists()) partFile.delete();
                           call.reject("In-game OTA update failed: " + ex.getMessage());
                       } finally {
                           try { if (out != null) out.close(); } catch (Exception ignored) {}
                           try { if (in != null) in.close(); } catch (Exception ignored) {}
                           if (conn != null) conn.disconnect();
+                          DOWNLOAD_LOCK.set(false);
                       }
                   }).start();
               }
@@ -404,19 +448,25 @@ jobs:
                       call.resolve(res);
                       return;
                   }
+                  if (!DOWNLOAD_LOCK.compareAndSet(false, true)) {
+                      call.reject("Another update download is already running.");
+                      return;
+                  }
                   new Thread(() -> {
                       HttpURLConnection conn = null;
                       InputStream in = null;
                       FileOutputStream out = null;
+                      File partFile = null;
                       try {
                           conn = openGithubUrl(rawUrl);
                           long total = conn.getContentLengthLong();
                           File dir = new File(getContext().getCacheDir(), "apk_updates");
                           if (!dir.exists()) dir.mkdirs();
+                          partFile = new File(dir, "EMFRW2-update.apk.part");
                           File outFile = new File(dir, "EMFRW2-update.apk");
-                          if (outFile.exists()) outFile.delete();
+                          if (partFile.exists()) partFile.delete();
                           in = conn.getInputStream();
-                          out = new FileOutputStream(outFile);
+                          out = new FileOutputStream(partFile);
                           byte[] buf = new byte[16384];
                           long received = 0;
                           int lastPct = -1;
@@ -439,25 +489,57 @@ jobs:
                           in.close(); in = null;
                           conn.disconnect(); conn = null;
 
-                          Uri apkUri = FileProvider.getUriForFile(
-                                  getContext(),
-                                  getContext().getPackageName() + ".emfrw2updater",
-                                  outFile
-                          );
+                          // Strict integrity checks so Android NEVER throws "problem while parsing the package".
+                          if (total > 0 && received != total) {
+                              throw new Exception("Download incomplete (" + received + "/" + total + " bytes). Check connection and retry.");
+                          }
+                          if (partFile.length() < 512 * 1024 || !hasZipMagic(partFile)) {
+                              throw new Exception("Downloaded APK is invalid or corrupted. Please retry.");
+                          }
+                          if (outFile.exists()) outFile.delete();
+                          if (!partFile.renameTo(outFile)) {
+                              throw new Exception("Could not finalize downloaded APK file.");
+                          }
+                          partFile = null;
+
+                          PackageManager pm = getContext().getPackageManager();
+                          PackageInfo archive = pm.getPackageArchiveInfo(outFile.getAbsolutePath(), 0);
+                          if (archive == null) {
+                              outFile.delete();
+                              throw new Exception("APK failed Android package verification. Please retry.");
+                          }
+
+                          String authority = getContext().getPackageName() + ".emfrw2updater";
+                          Uri apkUri = FileProvider.getUriForFile(getContext(), authority, outFile);
                           Intent installIntent = new Intent(Intent.ACTION_VIEW);
                           installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                          installIntent.setClipData(ClipData.newRawUri("EMFRW2 APK", apkUri));
                           installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                          getContext().startActivity(installIntent);
 
-                          JSObject ok = new JSObject();
-                          ok.put("started", true);
-                          call.resolve(ok);
+                          List<ResolveInfo> resolvers = pm.queryIntentActivities(installIntent, PackageManager.MATCH_DEFAULT_ONLY);
+                          for (ResolveInfo ri : resolvers) {
+                              String pkg = ri.activityInfo.packageName;
+                              getContext().grantUriPermission(pkg, apkUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          }
+
+                          getActivity().runOnUiThread(() -> {
+                              try {
+                                  getActivity().startActivity(installIntent);
+                                  JSObject ok = new JSObject();
+                                  ok.put("started", true);
+                                  call.resolve(ok);
+                              } catch (Exception launchErr) {
+                                  call.reject("Could not open Android installer: " + launchErr.getMessage());
+                              }
+                          });
                       } catch (Exception ex) {
+                          if (partFile != null && partFile.exists()) partFile.delete();
                           call.reject("In-app update failed: " + ex.getMessage());
                       } finally {
                           try { if (out != null) out.close(); } catch (Exception ignored) {}
                           try { if (in != null) in.close(); } catch (Exception ignored) {}
                           if (conn != null) conn.disconnect();
+                          DOWNLOAD_LOCK.set(false);
                       }
                   }).start();
               }

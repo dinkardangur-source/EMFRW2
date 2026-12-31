@@ -301,6 +301,7 @@ export default function App() {
   const [activeBan, setActiveBan] = useState<PlayerBanRecord | null>(null);
   const [showAdminConsole, setShowAdminConsole] = useState(false);
   const autoUpdateStartedTagRef = useRef<string | null>(null);
+  const updateInFlightRef = useRef(false);
   const isNativeApk = isNativeAndroidApp();
   const [isPortraitPhone, setIsPortraitPhone] = useState(false);
   const [hideRotateHint, setHideRotateHint] = useState(false);
@@ -1348,12 +1349,13 @@ export default function App() {
 
   const handleInstallUpdate = useCallback(
     async (release: ReleaseInfo) => {
-      if (updateBusy) return;
-      // Layer 1: True in-game OTA update (EMFRW2-web.zip) — zero APK reinstall, zero package conflict!
-      if (isNativeApk && release.webBundleUrl) {
-        setUpdateBusy(true);
-        setUpdateProgress(0);
-        try {
+      if (updateBusy || updateInFlightRef.current) return;
+      updateInFlightRef.current = true;
+      try {
+        // Layer 1: True in-game OTA update (EMFRW2-web.zip) — zero APK reinstall, zero package conflict!
+        if (isNativeApk && release.webBundleUrl) {
+          setUpdateBusy(true);
+          setUpdateProgress(0);
           const ota = await applyInGameOtaUpdate(
             release.webBundleUrl,
             release.version,
@@ -1365,24 +1367,20 @@ export default function App() {
             return;
           }
           if (ota.mode === 'failed' && !release.apkUrl) {
+            autoUpdateStartedTagRef.current = null;
             showToast(`In-game update failed: ${ota.error || 'Please retry.'}`);
             return;
           }
-        } finally {
-          setUpdateBusy(false);
-          setUpdateProgress(null);
         }
-      }
 
-      // Layer 2: Fallback to signed APK download/installer for older pre-OTA APKs or web downloads.
-      if (!release.apkUrl) return;
-      if (release.isDebugApk) {
-        showToast('Old debug APK detected — uninstall old EMFRW2 once, then install the signed Release APK from GitHub.');
-        return;
-      }
-      setUpdateBusy(true);
-      setUpdateProgress(isNativeApk ? 0 : null);
-      try {
+        // Layer 2: Fallback to signed APK download/installer for older pre-OTA APKs or web downloads.
+        if (!release.apkUrl) return;
+        if (release.isDebugApk) {
+          showToast('Old debug APK detected — uninstall old EMFRW2 once, then install the signed Release APK from GitHub.');
+          return;
+        }
+        setUpdateBusy(true);
+        setUpdateProgress(isNativeApk ? 0 : null);
         const outcome = await downloadAndInstallApk(
           release.apkUrl,
           'EMFRW2-release.apk',
@@ -1392,11 +1390,15 @@ export default function App() {
           autoUpdateStartedTagRef.current = null;
           showToast('Enable "Allow from this source" once — return to EMFRW2 and the update will download automatically.');
         } else if (outcome.mode === 'native_started') {
-          showToast('Update downloaded! Tap Install to upgrade without losing data.');
+          showToast('Update verified & ready! Tap Install to upgrade without losing data.');
+        } else if (outcome.error) {
+          autoUpdateStartedTagRef.current = null;
+          showToast(`Update download failed: ${outcome.error}`);
         } else {
           showToast('Downloading latest signed EMFRW2 release APK...');
         }
       } finally {
+        updateInFlightRef.current = false;
         setUpdateBusy(false);
         setUpdateProgress(null);
       }
