@@ -25,6 +25,18 @@ import { BarracksModal } from './components/dashboards/BarracksModal';
 import { ProfileDashboardModal, ProfileTabId } from './components/dashboards/ProfileDashboardModal';
 import { CourtShortcutsModal, CourtShortcutView } from './components/dashboards/CourtShortcutsModal';
 import { AllianceModal } from './components/dashboards/AllianceModal';
+import { CastleActionRing } from './components/CastleActionRing';
+import { CastleUpgradeTimerChip } from './components/CastleUpgradeTimerChip';
+import { CastleModalTab, CastleSkinsModal } from './components/dashboards/CastleSkinsModal';
+import {
+  CastleSkinDef,
+  CastleSkinState,
+  MAX_CASTLE_ENCHANT_LEVEL,
+  getCastleSkinDef,
+  getEnchantUpgradeCost,
+  readCastleSkinState,
+  writeCastleSkinState,
+} from './game/castleSkins';
 import { AllianceState, readAllianceState, writeAllianceState } from './game/allianceSystems';
 import { AdminConsoleModal } from './components/AdminConsoleModal';
 import { BannedLockScreen } from './components/BannedLockScreen';
@@ -253,10 +265,12 @@ export default function App() {
   const [showWorldAtlas, setShowWorldAtlas] = useState(false);
   const [previewTroop, setPreviewTroop] = useState<'magar' | 'limbu' | 'thakuri' | null>(null);
   const [activeModal, setActiveModal] = useState<BuildingModalId | null>(null);
+  const [castleModalTab, setCastleModalTab] = useState<CastleModalTab | null>(null);
   const [courtShortcut, setCourtShortcut] = useState<CourtShortcutView | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabId>('profile');
   const [dash, setDash] = useState<DashboardState>(() => readDashboardState());
   const [alliance, setAlliance] = useState<AllianceState>(() => readAllianceState());
+  const [castleSkins, setCastleSkins] = useState<CastleSkinState>(() => readCastleSkinState());
   const [bookmarks, setBookmarks] = useState<MapBookmark[]>(() => readBookmarks());
   const [rewards, setRewards] = useState<RewardsState>(() => readRewardsState());
   const [mail, setMail] = useState<MailItem[]>(() => readMailState());
@@ -345,6 +359,7 @@ export default function App() {
     setShowSaveModal(false);
     setPreviewTroop(null);
     setActiveModal(null);
+    setCastleModalTab(null);
     setCourtShortcut(null);
   }, []);
 
@@ -387,6 +402,14 @@ export default function App() {
   useEffect(() => {
     writeAllianceState(alliance);
   }, [alliance]);
+
+  useEffect(() => {
+    writeCastleSkinState(castleSkins);
+    engineRef.current?.applyCastleSkin(
+      castleSkins.equippedId,
+      castleSkins.enchantLevels[castleSkins.equippedId] || 0,
+    );
+  }, [castleSkins]);
 
   const appendChatMessage = useCallback((msg: ChatMessage, countUnread = false) => {
     setChatMessages((prev) => [...prev.slice(-79), msg]);
@@ -929,6 +952,60 @@ export default function App() {
     sfx.build();
     showToast(`Barracks upgrading to Lv.${dash.barracksLevel + 1} (${sec}s).`);
   }, [dash, showToast]);
+
+  const handleUnlockCastleSkin = useCallback((skin: CastleSkinDef) => {
+    if (castleSkins.unlockedIds.includes(skin.id)) return;
+    const levelMet = latestSnapRef.current.citadelLevel >= skin.unlockCastleLv;
+    if (!levelMet && !engineRef.current?.spendResources(skin.unlockCost)) {
+      showToast(`Not enough resources to unlock ${skin.name}.`);
+      return;
+    }
+    sfx.build();
+    showToast(`Unlocked & equipped ${skin.name}!`);
+    setCastleSkins((prev) =>
+      prev.unlockedIds.includes(skin.id)
+        ? prev
+        : {
+            ...prev,
+            unlockedIds: [...prev.unlockedIds, skin.id],
+            equippedId: skin.id,
+          },
+    );
+  }, [castleSkins.unlockedIds, showToast]);
+
+  const handleEquipCastleSkin = useCallback((skinId: string) => {
+    const def = getCastleSkinDef(skinId);
+    if (!castleSkins.unlockedIds.includes(def.id) || castleSkins.equippedId === def.id) return;
+    sfx.click();
+    showToast(`Equipped ${def.name} on your Royal Castle.`);
+    setCastleSkins((prev) =>
+      !prev.unlockedIds.includes(def.id) || prev.equippedId === def.id
+        ? prev
+        : { ...prev, equippedId: def.id },
+    );
+  }, [castleSkins.equippedId, castleSkins.unlockedIds, showToast]);
+
+  const handleEnchantCastleSkin = useCallback((skinId: string) => {
+    const def = getCastleSkinDef(skinId);
+    if (!castleSkins.unlockedIds.includes(def.id)) return;
+    const curLv = castleSkins.enchantLevels[def.id] || 0;
+    if (curLv >= MAX_CASTLE_ENCHANT_LEVEL) {
+      showToast(`${def.name} is already at max enchant (+${MAX_CASTLE_ENCHANT_LEVEL}).`);
+      return;
+    }
+    const cost = getEnchantUpgradeCost(curLv);
+    if (!engineRef.current?.spendResources(cost)) {
+      showToast(`Not enough Gold or Crystals to enchant ${def.name}.`);
+      return;
+    }
+    const nextLv = curLv + 1;
+    sfx.summon();
+    showToast(`Enchanted ${def.name} to +${nextLv}!`);
+    setCastleSkins((prev) => ({
+      ...prev,
+      enchantLevels: { ...prev.enchantLevels, [def.id]: nextLv },
+    }));
+  }, [castleSkins.enchantLevels, castleSkins.unlockedIds, showToast]);
 
   const handleClaimVipDaily = useCallback(() => {
     if (Date.now() < dash.nextVipClaimAt) return;
@@ -1876,7 +1953,7 @@ export default function App() {
               onClose={() => setShowWorldAtlas(false)}
             />
           )}
-          {!showSearch && !showChat && !showBookmarks && (
+          {!showSearch && !showChat && !showBookmarks && !snap.selectedCastleAnchor && (
             <InspectorPanel
               sel={snap.selected}
               snap={snap}
@@ -1888,6 +1965,58 @@ export default function App() {
               onOpenModal={(m) => openModal(m)}
             />
           )}
+          {snap.selectedCastleAnchor &&
+            !activeModal &&
+            !castleModalTab &&
+            !showDashboard &&
+            !showAdminConsole &&
+            !courtShortcut &&
+            !previewTroop &&
+            !showBookmarks &&
+            !showWorldAtlas &&
+            !showSearch &&
+            !showChat && (
+              <CastleActionRing
+                anchor={snap.selectedCastleAnchor}
+                castleLevel={snap.citadelLevel}
+                activeSkinName={getCastleSkinDef(castleSkins.equippedId).name}
+                enchantLevel={castleSkins.enchantLevels[castleSkins.equippedId] || 0}
+                onToggleView={() => {
+                  sfx.init();
+                  engineRef.current?.toggleViewMode();
+                }}
+                onOpenSkins={() => {
+                  sfx.init();
+                  closeAllOverlays();
+                  setCastleModalTab('skins');
+                }}
+                onOpenDetail={() => {
+                  sfx.init();
+                  closeAllOverlays();
+                  setCastleModalTab('info');
+                }}
+              />
+            )}
+          {snap.ownCastleTimerAnchor &&
+            !activeModal &&
+            !castleModalTab &&
+            !showDashboard &&
+            !showAdminConsole &&
+            !courtShortcut &&
+            !previewTroop &&
+            !showBookmarks &&
+            !showWorldAtlas &&
+            !showSearch &&
+            !showChat && (
+              <CastleUpgradeTimerChip
+                anchor={snap.ownCastleTimerAnchor}
+                crystals={snap.res.crystal}
+                onSpeedUp={(jobId) => {
+                  sfx.init();
+                  engineRef.current?.speedUpUpgradeJob(jobId);
+                }}
+              />
+            )}
 
           {/* Left-Side Compact Vertical Quick Dock: Search, Chat, Bookmarks & Atlas (icon up, text down) */}
           <nav
@@ -2252,6 +2381,19 @@ export default function App() {
                 engineRef.current?.teleportTo(x + 0.5, y + 0.5);
               }}
               onClose={() => setCourtShortcut(null)}
+            />
+          )}
+          {castleModalTab && (
+            <CastleSkinsModal
+              snap={snap}
+              skinState={castleSkins}
+              initialTab={castleModalTab}
+              onUnlockSkin={handleUnlockCastleSkin}
+              onEquipSkin={handleEquipCastleSkin}
+              onEnchantSkin={handleEnchantCastleSkin}
+              onEnterKingdom={() => engineRef.current?.toggleViewMode()}
+              onUpgradeCastle={() => engineRef.current?.upgradeKingdomCastle()}
+              onClose={() => setCastleModalTab(null)}
             />
           )}
         </>

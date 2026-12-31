@@ -252,25 +252,102 @@
   transition: width 0.08s ease-out;
 }
 
-/* Clear level badges and readable committed monster attack warnings. */
-.monster-hp { overflow: visible; width: 44px; }
+/* Clear level + name badges, HP/max limit readout, and attack warnings for monsters. */
+.monster-hp {
+  overflow: visible;
+  width: 68px;
+  height: 7px;
+  border-color: rgba(248, 113, 113, 0.72);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.75);
+}
 .monster-hp > div { border-radius: 2px; }
 .monster-hp::before {
-  content: attr(data-level); position: absolute; left: 50%; bottom: 6px;
-  transform: translateX(-50%); font: 700 9px/1.1 sans-serif;
-  color: #fff1c8; text-shadow: 0 1px 3px #000, 0 1px 3px #000;
+  content: attr(data-level);
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(20, 13, 8, 0.88);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  font: 700 8.5px/1.15 sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #fef3c7;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+}
+.monster-hp::after {
+  content: attr(data-health);
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  font: 700 8.5px/1.1 sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #fee2e2;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
   white-space: nowrap;
 }
 /* Combat bars update on the impact frame, with a momentary explicit HP readout. */
-.world-hp.combat-hit { overflow: visible; border-color:#ffd0a4; box-shadow:0 0 5px #e78a4a; }
+.world-hp.combat-hit { overflow: visible; border-color:#ffd0a4; box-shadow:0 0 6px #e78a4a; }
 .world-hp.combat-hit > div, .landmark-battle-hp > div { transition:none; }
 .world-hp.combat-hit::after, .landmark-battle-hp::after {
-  content:attr(data-health); position:absolute; top:6px; left:50%; transform:translateX(-50%);
-  color:#ffeddb; white-space:nowrap; font:700 10px/1.2 sans-serif; text-shadow:0 1px 3px #000,0 0 3px #000;
+  content:attr(data-health); position:absolute; top:7px; left:50%; transform:translateX(-50%);
+  color:#ffeddb; white-space:nowrap; font:700 9.5px/1.2 sans-serif; text-shadow:0 1px 3px #000,0 0 3px #000;
 }
 .landmark-battle-hp { width:86px; overflow:visible; }
-.monster-warning { border-color: #ffb24e; box-shadow: 0 0 6px #ff862c; }
-.monster-warning::before { content: attr(data-attack); color: #ffd09b; }
+.monster-warning { border-color: #ffb24e; box-shadow: 0 0 7px #ff862c; }
+.monster-warning::before {
+  content: attr(data-attack);
+  color: #ffd09b;
+  border-color: #ffb24e;
+  background: rgba(68, 22, 10, 0.94);
+}
+
+/* Pooled World Map resource deposit tag (Name + Lv + remaining/limit bar & count). */
+.world-res-tag {
+  position: absolute;
+  width: 72px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5px;
+  will-change: left, top;
+}
+.world-res-tag-label {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(214, 162, 68, 0.55);
+  color: #fef3c7;
+  font: 700 8.5px/1.15 sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #000;
+}
+.world-res-tag-bar {
+  width: 62px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(12, 10, 9, 0.92);
+  border: 1px solid rgba(214, 162, 68, 0.55);
+  overflow: hidden;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+.world-res-tag-fill {
+  height: 100%;
+  border-radius: 2px;
+}
+.world-res-tag-cap {
+  font: 700 8.5px/1.1 sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+  white-space: nowrap;
+}
 .spinner-ring {
   width: 40px;
   height: 40px;

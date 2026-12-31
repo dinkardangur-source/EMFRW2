@@ -806,6 +806,18 @@ export interface GameSnapshot {
   hoverY: number;
   biomeName: string;
   selected: SelectedSnapshot | null;
+  selectedCastleAnchor?: { view: 'world' | 'kingdom'; x: number; y: number } | null;
+  ownCastleTimerAnchor?: {
+    view: 'world' | 'kingdom';
+    x: number;
+    y: number;
+    jobId: number;
+    fromLevel: number;
+    toLevel: number;
+    startedAt: number;
+    endsAt: number;
+    durationSec: number;
+  } | null;
   selectedArea: SelectedAreaSnapshot | null;
   lastSavedAt: number | null;
   lastSaveBytes: number;

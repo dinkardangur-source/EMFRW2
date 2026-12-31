@@ -7,6 +7,8 @@ import { LimbuAnimState, LimbuRigRefs, updateLimbuRigPose } from './limbuRig';
 import { ThakuriAnimState, ThakuriRigRefs, updateThakuriRigPose } from './thakuriRig';
 import { createSafeWebGLRenderer, disposeSafeWebGLRenderer } from './webglSupport';
 import { KingdomScene } from './kingdom';
+import { getCastleSkinDef, getSkinEffectiveBuffs, readCastleSkinState } from './castleSkins';
+import { applyCastleSkinToGroup, updateCastleAuraGroup } from './castleSkinVisual';
 import {
   canResolveMonsterStrike,
   getMonsterMeleeReach,
@@ -163,6 +165,9 @@ interface ResourceNode {
   maxHp: number;
   mesh: THREE.Group;
   shake: number;
+  chopDirX?: number;
+  chopDirZ?: number;
+  chopStrength?: number;
 }
 
 interface BuildingEntity {
@@ -461,7 +466,15 @@ export class RealmEngine {
   private graphicsQuality: GraphicsQuality = 'high';
   private showGrid = false; // Clean cinematic terrain by default; saved user preference still wins.
   private showKingdomLabels = true;
+  private castleSkinId = 'classic_durbar';
+  private castleEnchantLv = 0;
   private kingdomLabelEls = new Map<KingdomLandmarkId, HTMLButtonElement>();
+  private resourceTagPool: Array<{
+    el: HTMLDivElement;
+    labelEl: HTMLDivElement;
+    fillEl: HTMLDivElement;
+    capEl: HTMLDivElement;
+  }> = [];
   private timeModeIdx = 0;
   private weather: WeatherMode = 'clear';
   private hoverTile = { x: HOME_X, y: HOME_Y };
@@ -517,12 +530,21 @@ export class RealmEngine {
     startZRot: number;
     duration: number;
     isMonster?: boolean;
+    isTree?: boolean;
+    fallAxisX?: number;
+    fallAxisZ?: number;
+    stumpMesh?: THREE.Group;
+    impactDone?: boolean;
     scale?: number;
     startScale?: number;
     wispTimer?: number;
     x?: number;
     z?: number;
   }> = [];
+  private stumpBarkGeo = new THREE.CylinderGeometry(0.11, 0.145, 0.22, 10);
+  private stumpTopGeo = new THREE.CylinderGeometry(0.102, 0.105, 0.02, 10);
+  private stumpBarkMat = new THREE.MeshStandardMaterial({ color: 0x5b422d, roughness: 0.96 });
+  private stumpTopMat = new THREE.MeshStandardMaterial({ color: 0xc8a36c, roughness: 0.88 });
   private landmarkHitLabels=new Map<string,{el:HTMLDivElement;remaining:number}>();
 
 
@@ -630,6 +652,10 @@ export class RealmEngine {
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.kingdomScene = new KingdomScene(this.models, maxAniso);
+    const savedSkin = readCastleSkinState();
+    this.castleSkinId = savedSkin.equippedId;
+    this.castleEnchantLv = savedSkin.enchantLevels[savedSkin.equippedId] || 0;
+    this.kingdomScene.applyCastleSkin(getCastleSkinDef(this.castleSkinId), this.castleEnchantLv);
     this.scene.add(this.kingdomScene.group, this.kingdomEffects.group);
     this.fxGroup.add(this.worldEffects.group);
     this.worldShadows = new GroundingShadows(512);
@@ -814,7 +840,7 @@ export class RealmEngine {
     if (typeof s.kills === 'number') this.kills = s.kills;
     if (typeof s.timeModeIdx === 'number') this.timeModeIdx = s.timeModeIdx % TIME_MODES.length;
     if (s.weather === 'clear' || s.weather === 'rain' || s.weather === 'snow') this.weather = s.weather;
-    if (typeof s.showGrid === 'boolean') this.showGrid = s.showGrid;
+    this.showGrid = false; // Grid overlay permanently removed for clean seamless terrain.
     if (s.cam) {
       this.camTarget.set(s.cam.x || HOME_X + 0.5, 0, s.cam.z || HOME_Y + 0.5);
       this.camDesiredTarget.copy(this.camTarget);
@@ -1105,7 +1131,7 @@ export class RealmEngine {
   private drawLocalTile(tx:number,ty:number,tile:number,dx:number,dy:number):void {
     this.localCtx.drawImage(this.tileSprites[tile][Math.min(3,Math.floor(hash2(tx,ty,this.seed+617)*4))],dx*TILE_PX,dy*TILE_PX);
     if(tile===TileType.GRASS||tile===TileType.FOREST){
-      const shade=grassTint(tx,ty,this.seed);
+      const shade=grassTint(tx,ty,this.seed)*0.4;
       this.localCtx.fillStyle=shade>0?`rgba(174,158,92,${shade})`:`rgba(36,51,26,${-shade})`;
       this.localCtx.fillRect(dx*TILE_PX,dy*TILE_PX,TILE_PX,TILE_PX);
     }
@@ -1125,19 +1151,6 @@ export class RealmEngine {
         const tile = this.getTile(tx, ty);
         this.drawLocalTile(tx,ty,tile,dx,dy);
       }
-    }
-    if (this.showGrid) {
-      this.localCtx.strokeStyle = 'rgba(0,0,0,0.16)';
-      this.localCtx.lineWidth = 1;
-      this.localCtx.beginPath();
-      for (let i = 0; i <= LOCAL_CANVAS_TILES; i++) {
-        const p = i * TILE_PX + 0.5;
-        this.localCtx.moveTo(p, 0);
-        this.localCtx.lineTo(p, this.localCanvas.height);
-        this.localCtx.moveTo(0, p);
-        this.localCtx.lineTo(this.localCanvas.width, p);
-      }
-      this.localCtx.stroke();
     }
     this.localTex.needsUpdate = true;
     this.localGroundMesh.position.set(ox + LOCAL_CANVAS_TILES / 2, 0, oy + LOCAL_CANVAS_TILES / 2);
@@ -1159,10 +1172,6 @@ export class RealmEngine {
       const dx = tx - this.localOriginX;
       const dy = ty - this.localOriginY;
       this.drawLocalTile(tx,ty,newTile,dx,dy);
-      if (this.showGrid) {
-        this.localCtx.strokeStyle = 'rgba(0,0,0,0.16)';
-        this.localCtx.strokeRect(dx * TILE_PX + 0.5, dy * TILE_PX + 0.5, TILE_PX - 1, TILE_PX - 1);
-      }
       this.localTex.needsUpdate = true;
     }
     this.scheduleSave();
@@ -1391,6 +1400,9 @@ export class RealmEngine {
       popAnim: free ? 0 : 1.0,
     };
     this.buildings.push(b);
+    if (!b.isEnemy && b.type === 'citadel') {
+      applyCastleSkinToGroup(b.mesh, getCastleSkinDef(this.castleSkinId), this.castleEnchantLv, 2.35, 4.9);
+    }
     for (let dz = -half; dz <= half; dz++) {
       for (let dx = -half; dx <= half; dx++) {
         this.occupiedTiles.set(`${tx + dx},${ty + dz}`, b);
@@ -1482,15 +1494,100 @@ export class RealmEngine {
       });
     }
     const lmBuffs = computeLandmarkBuffs(this.worldLandmarkDefs, this.worldLandmarkStates);
-    const shrineMult = 1 + lmBuffs.rateBonusPct / 100;
+    const skinBuffs = getSkinEffectiveBuffs(this.castleSkinId, this.castleEnchantLv);
+    const shrineMult = 1 + (lmBuffs.rateBonusPct + skinBuffs.prodPct) / 100;
     (Object.keys(r) as ResourceKey[]).forEach((k) => {
       r[k] *= rallyMult * shrineMult;
     });
     this.rates = r;
   }
 
-  private removeResource(r: ResourceNode, grantYield = true): void {
+  private isTreeResource(r: ResourceNode): boolean {
+    return r.resType === 'wood' || r.kind === 'oak' || r.kind === 'pine' || r.kind === 'snowpine';
+  }
+
+  private spawnTreeFall(r: ResourceNode, fromX?: number, fromZ?: number): void {
+    if (this.fallenVisuals.length >= 24) {
+      const old = this.fallenVisuals.shift();
+      if (old) {
+        this.fxGroup.remove(old.mesh);
+        if (old.stumpMesh) this.fxGroup.remove(old.stumpMesh);
+      }
+    }
+    const rx = r.tx + 0.5;
+    const rz = r.ty + 0.5;
+    // Direction the tree falls: directly away from the chopping troop (or saved chopDir, or random angle).
+    let dirX = r.chopDirX ?? 0;
+    let dirZ = r.chopDirZ ?? 0;
+    if (typeof fromX === 'number' && typeof fromZ === 'number') {
+      dirX = rx - fromX;
+      dirZ = rz - fromZ;
+    }
+    const len = Math.hypot(dirX, dirZ);
+    if (len < 0.01) {
+      const ang = (r.tx * 1.7 + r.ty * 2.9) % (Math.PI * 2);
+      dirX = Math.cos(ang);
+      dirZ = Math.sin(ang);
+    } else {
+      dirX /= len;
+      dirZ /= len;
+    }
+
+    // Wrap the tree in a base-pivot group positioned at the ground trunk base so it tips naturally.
+    const pivot = new THREE.Group();
+    pivot.position.set(rx, 0, rz);
+    r.mesh.position.set(0, 0, 0);
+    r.mesh.rotation.x = 0;
+    r.mesh.rotation.z = 0;
+    pivot.add(r.mesh);
+    this.fxGroup.add(pivot);
+
+    // Leave a crisp cut wooden stump right where the trunk stood.
+    const stump = new THREE.Group();
+    const scaleS = r.mesh.scale.x || 1;
+    stump.position.set(rx, 0, rz);
+    const bark = new THREE.Mesh(this.stumpBarkGeo, this.stumpBarkMat);
+    bark.position.y = 0.1;
+    bark.castShadow = true;
+    bark.receiveShadow = true;
+    const top = new THREE.Mesh(this.stumpTopGeo, this.stumpTopMat);
+    top.position.y = 0.215;
+    top.receiveShadow = true;
+    stump.add(bark, top);
+    stump.scale.setScalar(scaleS);
+    this.fxGroup.add(stump);
+
+    // Initial splinter & leaf burst right at the cut notch.
+    this.spawnBurst(rx, 0.35, rz, 0x8d6748, 7);
+    this.spawnBurst(rx, 0.42, rz, 0xd4b483, 6);
+    this.spawnBurst(rx, 1.05, rz, r.kind === 'snowpine' ? 0xe2e8f0 : 0x4d7c0f, 8);
+    if (this.viewMode === 'world') sfx.chop('wood', { x: rx, z: rz });
+
+    this.fallenVisuals.push({
+      mesh: pivot,
+      stumpMesh: stump,
+      age: 0,
+      startY: 0,
+      startXRot: 0,
+      startZRot: 0,
+      duration: 2.55,
+      isTree: true,
+      // Horizontal rotation axis perpendicular to fall direction (dirZ, 0, -dirX)
+      fallAxisX: dirZ,
+      fallAxisZ: -dirX,
+      impactDone: false,
+      scale: scaleS,
+      startScale: scaleS,
+      x: rx,
+      z: rz,
+    });
+  }
+
+  private removeResource(r: ResourceNode, grantYield = true, fallFromX?: number, fallFromZ?: number): void {
     this.resourceGroup.remove(r.mesh);
+    if (this.isTreeResource(r) && (grantYield || r.remaining <= 0) && this.viewMode === 'world') {
+      this.spawnTreeFall(r, fallFromX, fallFromZ);
+    }
     this.removedResources.add(`${r.tx},${r.ty}`);
     const ch = this.loadedChunks.get(`${Math.floor(r.tx / CHUNK_SIZE)},${Math.floor(r.ty / CHUNK_SIZE)}`);
     if (ch) {
@@ -1510,19 +1607,34 @@ export class RealmEngine {
 
   private harvestResource(r: ResourceNode): void {
     r.hp -= 12;
-    r.shake = 0.22;
-    const sp = { x: r.tx + 0.5, z: r.ty + 0.5 };
+    const isTree = this.isTreeResource(r);
+    r.shake = isTree ? 0.34 : 0.22;
+    r.chopStrength = isTree ? 1.0 : 0.6;
+    const rx = r.tx + 0.5;
+    const rz = r.ty + 0.5;
+    const dx = rx - this.camTarget.x;
+    const dz = rz - this.camTarget.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    r.chopDirX = dx / dl;
+    r.chopDirZ = dz / dl;
+    const sp = { x: rx, z: rz };
     if (r.resType === 'wood' || r.resType === 'food') sfx.chop(r.resType, sp);
     else sfx.mine(r.resType, sp);
-    const chipCol = r.resType === 'wood' ? 0x56ab2f : r.resType === 'gold' ? 0xffc83b : r.resType === 'crystal' ? 0x42e9ff : 0x9aa5b1;
-    this.spawnBurst(r.tx + 0.5, 0.7, r.ty + 0.5, chipCol, 6);
+    if (isTree) {
+      this.spawnBurst(rx, 0.42, rz, 0x8d6748, 5);
+      this.spawnBurst(rx, 0.48, rz, 0xd4b483, 4);
+      this.spawnBurst(rx, 1.15, rz, r.kind === 'snowpine' ? 0xe2e8f0 : 0x4d7c0f, 5);
+    } else {
+      const chipCol = r.resType === 'gold' ? 0xffc83b : r.resType === 'crystal' ? 0x42e9ff : 0x9aa5b1;
+      this.spawnBurst(rx, 0.7, rz, chipCol, 6);
+    }
     if (r.hp <= 0) {
-      this.removeResource(r, true);
+      this.removeResource(r, true, this.camTarget.x, this.camTarget.z);
     } else {
       const gain = Math.min(r.remaining, 8);
       r.remaining -= gain;
       this.res[r.resType] += gain;
-      this.addFloatText(r.tx + 0.5, 1.0, r.ty + 0.5, `+${gain} ${r.resType}`, '#ffe79e');
+      this.addFloatText(rx, 1.0, rz, `+${gain} ${r.resType}`, '#ffe79e');
       this.scheduleSave();
     }
     this.emitSnapshot();
@@ -1536,7 +1648,7 @@ export class RealmEngine {
 
     const hpEl = document.createElement('div');
     hpEl.className = 'world-hp monster-hp';
-    hpEl.dataset.level = `Lv.${info.level}`;
+    hpEl.dataset.level = `Lv.${info.level} ${info.name}`;
     hpEl.innerHTML = '<div style="width:100%;background:#ef4444;"></div>';
     const warningRing=new THREE.Mesh(this.monsterWarningGeometry,this.monsterWarningMaterial);
     warningRing.visible=false;
@@ -1651,14 +1763,17 @@ export class RealmEngine {
 
     const hpBonus = type === 'thakuri' ? 1 + this.research.cavalry * 0.15 : 1;
     const lmBuffs = computeLandmarkBuffs(this.worldLandmarkDefs, this.worldLandmarkStates);
-    const shrineAtkMult = 1 + lmBuffs.atkBonusPct / 100;
+    const skinBuffs = getSkinEffectiveBuffs(this.castleSkinId, this.castleEnchantLv);
+    const shrineAtkMult = 1 + (lmBuffs.atkBonusPct + skinBuffs.atkPct) / 100;
     const atkBonus =
       (type === 'magar'
         ? 1 + this.research.infantry * 0.15
         : type === 'limbu'
           ? 1 + this.research.archer * 0.15
           : 1) * shrineAtkMult;
-    const gatherBonus = 1 + this.research.harvest * 0.15;
+    const defMult = 1 + skinBuffs.defPct / 100;
+    const marchMult = 1 + skinBuffs.marchPct / 100;
+    const gatherBonus = (1 + this.research.harvest * 0.15) * (1 + skinBuffs.gatherPct / 100);
 
     const tr: TroopEntity = {
       id: this.nextId++,
@@ -1672,8 +1787,8 @@ export class RealmEngine {
       hp: Math.round(info.hp * hpBonus),
       maxHp: Math.round(info.hp * hpBonus),
       attack: Math.round(info.attack * atkBonus),
-      defense: info.defense,
-      speed: info.speed,
+      defense: Math.round(info.defense * defMult),
+      speed: info.speed * marchMult,
       range: info.range,
       attackSpeed: info.attackSpeed,
       carryCapacity: info.carryCapacity,
@@ -2003,7 +2118,9 @@ export class RealmEngine {
   }
 
   private getHospitalCap(): number {
-    return 40 + (this.getTotalCitadelLevels() - 1) * 30;
+    const base = 40 + (this.getTotalCitadelLevels() - 1) * 30;
+    const skinBuffs = getSkinEffectiveBuffs(this.castleSkinId, this.castleEnchantLv);
+    return Math.round(base * (1 + skinBuffs.hospitalPct / 100));
   }
 
   private getWoundedTotal(): number {
@@ -4268,7 +4385,7 @@ export class RealmEngine {
   }
 
   toggleGrid(): void {
-    this.showGrid = !this.showGrid;
+    this.showGrid = false;
     this.redrawLocalGround(this.camTarget.x, this.camTarget.z);
     this.scheduleSave();
     this.emitSnapshot();
@@ -4564,6 +4681,41 @@ export class RealmEngine {
     }
     sfx.coin();
     this.scheduleSave();
+    this.emitSnapshot();
+  }
+
+  /** Apply a Nepalese Castle Skin & Enchant aura live to both World Map Citadel and Kingdom Castle. */
+  applyCastleSkin(skinId: string, enchantLevel: number): void {
+    const def = getCastleSkinDef(skinId);
+    const lv = Math.max(0, Math.min(10, Math.floor(enchantLevel)));
+    this.castleSkinId = def.id;
+    this.castleEnchantLv = lv;
+    this.kingdomScene?.applyCastleSkin(def, lv);
+    for (const b of this.buildings) {
+      if (!b.isEnemy && b.type === 'citadel') {
+        applyCastleSkinToGroup(b.mesh, def, lv, 2.35, 4.9);
+      }
+    }
+    const lmBuffs = computeLandmarkBuffs(this.worldLandmarkDefs, this.worldLandmarkStates);
+    const skinBuffs = getSkinEffectiveBuffs(this.castleSkinId, this.castleEnchantLv);
+    const atkMult = 1 + (lmBuffs.atkBonusPct + skinBuffs.atkPct) / 100;
+    const defMult = 1 + skinBuffs.defPct / 100;
+    const marchMult = 1 + skinBuffs.marchPct / 100;
+    const gatherMult = (1 + this.research.harvest * 0.15) * (1 + skinBuffs.gatherPct / 100);
+    for (const t of this.troops) {
+      const info = TROOP_TYPES[t.type];
+      const researchAtk =
+        t.type === 'magar'
+          ? 1 + this.research.infantry * 0.15
+          : t.type === 'limbu'
+            ? 1 + this.research.archer * 0.15
+            : 1;
+      t.attack = Math.round(info.attack * researchAtk * atkMult);
+      t.defense = Math.round(info.defense * defMult);
+      t.speed = info.speed * marchMult;
+      t.gatherRate = info.gatherRate * gatherMult;
+    }
+    this.recalcRates();
     this.emitSnapshot();
   }
 
@@ -5219,6 +5371,48 @@ export class RealmEngine {
       hoverY: this.hoverTile.y,
       biomeName: this.viewMode === 'kingdom' ? 'Walled Kingdom' : BIOME_INFO[this.getTile(cx, cy)].name,
       selected: selData,
+      selectedCastleAnchor: (() => {
+        if (this.viewMode === 'world' && this.selected?.kind === 'building') {
+          const b = this.selected.ref;
+          if (!b.isEnemy && b.type === 'citadel') {
+            const p = this.projectToScreen(b.x, 0.35, b.z);
+            return p ? { view: 'world' as const, x: p.x, y: p.y } : null;
+          }
+        }
+        if (this.viewMode === 'kingdom' && this.selected?.kind === 'kingdom_landmark' && this.selected.landmarkId === 'castle') {
+          const cp = this.getLandmarkWorldPos('castle');
+          const p = this.projectToScreen(cp.x, 0.6, cp.z);
+          return p ? { view: 'kingdom' as const, x: p.x, y: p.y } : null;
+        }
+        return null;
+      })(),
+      ownCastleTimerAnchor: (() => {
+        const citadel = this.buildings.find((b) => !b.isEnemy && b.type === 'citadel');
+        if (!citadel) return null;
+        const job =
+          this.getUpgradeJobFor('kingdom_castle', citadel.id) ||
+          this.getUpgradeJobFor('world_building', citadel.id);
+        if (!job) return null;
+        const p =
+          this.viewMode === 'kingdom'
+            ? (() => {
+                const cp = this.getLandmarkWorldPos('castle');
+                return this.projectToScreen(cp.x, 8.2, cp.z);
+              })()
+            : this.projectToScreen(citadel.x, 4.4, citadel.z);
+        if (!p) return null;
+        return {
+          view: this.viewMode,
+          x: p.x,
+          y: p.y,
+          jobId: job.id,
+          fromLevel: job.fromLevel,
+          toLevel: job.toLevel,
+          startedAt: job.startedAt,
+          endsAt: job.endsAt,
+          durationSec: job.durationSec,
+        };
+      })(),
       selectedArea:
         !selData && this.viewMode === 'world' && this.selectedArea
           ? (() => {
@@ -5693,7 +5887,6 @@ export class RealmEngine {
         if (this.viewMode === 'kingdom') this.centerKingdomView();
         else this.focusOwnCitadel();
       }
-      if (k === 'g') this.toggleGrid();
       if (k === 'n') this.cycleTimeMode();
       if (k === 'a' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.selectAllTroops(); }
       if (k === 's' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.saveGameNow(true); }
@@ -6010,14 +6203,26 @@ export class RealmEngine {
       }
     }
 
-    // 4. Resource shake recovery
+    // 4. Resource shake / directional tree chop sway recovery
     for (const ch of this.loadedChunks.values()) {
       for (const r of ch.resources) {
         if (r.shake > 0) {
           r.shake = Math.max(0, r.shake - dt);
-          r.mesh.rotation.z = Math.sin(r.shake * 48) * 0.18;
-        } else if (r.mesh.rotation.z !== 0) {
+          if (this.isTreeResource(r)) {
+            const p = r.shake / 0.34;
+            const env = Math.min(1, p) * (r.chopStrength ?? 0.85);
+            // Whip away from the axe cut and spring back smoothly like real timber.
+            const swing = Math.sin(r.shake * 32) * 0.16 * env + 0.08 * env * Math.sin(p * Math.PI);
+            const dx = r.chopDirX ?? 1;
+            const dz = r.chopDirZ ?? 0;
+            r.mesh.rotation.x = dz * swing;
+            r.mesh.rotation.z = -dx * swing;
+          } else {
+            r.mesh.rotation.z = Math.sin(r.shake * 48) * 0.14;
+          }
+        } else if (r.mesh.rotation.z !== 0 || r.mesh.rotation.x !== 0) {
           r.mesh.rotation.z = 0;
+          r.mesh.rotation.x = 0;
         }
       }
     }
@@ -6530,11 +6735,23 @@ export class RealmEngine {
             tr.mesh.rotation.y = Math.atan2(rx - tr.x, rz - tr.z);
             const take = Math.min(r.remaining, tr.carryCapacity - tr.carryAmount, tr.gatherRate * dt);
             r.remaining -= take;
-            r.shake = 0.08;
+            const dx = rx - tr.x;
+            const dz = rz - tr.z;
+            const dl = Math.hypot(dx, dz) || 1;
+            r.chopDirX = dx / dl;
+            r.chopDirZ = dz / dl;
+            if (this.isTreeResource(r)) {
+              if (r.shake <= 0.04) {
+                r.shake = 0.24;
+                r.chopStrength = 0.78;
+              }
+            } else {
+              r.shake = 0.08;
+            }
             tr.carryAmount += take;
             tr.carryType = r.resType;
 
-            if (r.remaining <= 0) this.removeResource(r, false);
+            if (r.remaining <= 0) this.removeResource(r, false, tr.x, tr.z);
             if (!sq && (tr.carryAmount >= tr.carryCapacity - 0.05 || r.remaining <= 0)) {
               tr.order = { kind: 'return' };
             }
@@ -6627,20 +6844,35 @@ export class RealmEngine {
         const { x: rx, z: rz, resType } = gatherTargetPos;
         const ix = tr.x + (rx - tr.x) * 0.62;
         const iz = tr.z + (rz - tr.z) * 0.62;
-        // Fiery orange/gold sparks + rock dust debris synchronized with pickaxe impact frame
-        this.spawnBurst(ix, 0.34, iz, 0xff9b38, 4);
-        this.spawnBurst(ix, 0.42, iz, 0xffe066, 3);
-        const chipCol =
-          resType === 'wood'
-            ? 0x65a30d
-            : resType === 'gold'
+        if (resType === 'wood') {
+          // Wood-chop splinters, pale sapwood chips, and falling green leaf puffs synchronized with axe strike!
+          this.spawnBurst(ix, 0.42, iz, 0x8d6748, 5);
+          this.spawnBurst(ix, 0.5, iz, 0xd4b483, 4);
+          this.spawnBurst(rx, 1.15, rz, 0x4d7c0f, 5);
+          const treeNode = this.getResourceAt(Math.floor(rx), Math.floor(rz));
+          if (treeNode) {
+            const dx = rx - tr.x;
+            const dz = rz - tr.z;
+            const dl = Math.hypot(dx, dz) || 1;
+            treeNode.chopDirX = dx / dl;
+            treeNode.chopDirZ = dz / dl;
+            treeNode.chopStrength = 1.05;
+            treeNode.shake = 0.32;
+          }
+        } else {
+          // Fiery orange/gold sparks + rock dust debris synchronized with pickaxe impact frame
+          this.spawnBurst(ix, 0.34, iz, 0xff9b38, 4);
+          this.spawnBurst(ix, 0.42, iz, 0xffe066, 3);
+          const chipCol =
+            resType === 'gold'
               ? 0xfbbf24
               : resType === 'crystal'
                 ? 0x22d3ee
                 : resType === 'food'
                   ? 0xf97316
                   : 0xa8a29e;
-        this.spawnBurst(rx, 0.5, rz, chipCol, 4);
+          this.spawnBurst(rx, 0.5, rz, chipCol, 4);
+        }
         if (this.time - this.lastGatherSfxAt > 0.24) {
           this.lastGatherSfxAt = this.time;
           const sp = { x: rx, z: rz };
@@ -7046,8 +7278,90 @@ export class RealmEngine {
     for(const m of this.monsters){
       m.hpEl.classList.toggle('combat-hit',this.impactReactions.has(m.mesh));
       react(m.mesh,m.type==='dragon'?.75:1);
-      const close=Math.hypot(m.x-this.camTarget.x,m.z-this.camTarget.z)<22;
-      this.updateCombatHP(m.hpEl,m.hp,m.maxHp,m.x,m.flying?3.2:1.75,m.z,!inKingdom&&(close||m.hp<m.maxHp||!!m.strikeTarget));
+      const dist=Math.hypot(m.x-this.camTarget.x,m.z-this.camTarget.z);
+      const showTag=!inKingdom&&((this.camDist<38&&dist<30)||m.hp<m.maxHp||!!m.strikeTarget);
+      this.updateCombatHP(m.hpEl,m.hp,m.maxHp,m.x,m.flying?3.25:1.9,m.z,showTag);
+    }
+
+    // Pooled World Map Resource Deposit tags (Name + Lv + remaining/limit bar & count)
+    const POOL_MAX = 28;
+    if (this.resourceTagPool.length === 0) {
+      for (let i = 0; i < POOL_MAX; i++) {
+        const el = document.createElement('div');
+        el.className = 'world-res-tag';
+        const labelEl = document.createElement('div');
+        labelEl.className = 'world-res-tag-label';
+        const barEl = document.createElement('div');
+        barEl.className = 'world-res-tag-bar';
+        const fillEl = document.createElement('div');
+        fillEl.className = 'world-res-tag-fill';
+        barEl.appendChild(fillEl);
+        const capEl = document.createElement('div');
+        capEl.className = 'world-res-tag-cap';
+        el.append(labelEl, barEl, capEl);
+        this.fxLayer.appendChild(el);
+        this.resourceTagPool.push({ el, labelEl, fillEl, capEl });
+      }
+    }
+    const fmtCompact = (n: number): string => {
+      const v = Math.max(0, Math.round(n));
+      return v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}K` : `${v}`;
+    };
+    const resColors: Record<ResourceKey, string> = {
+      food: '#4ade80',
+      wood: '#d97706',
+      stone: '#94a3b8',
+      gold: '#facc15',
+      crystal: '#22d3ee',
+    };
+    const resLabels: Record<string, string> = {
+      berry: 'Food',
+      food: 'Crop',
+      oak: 'Oak Tree',
+      pine: 'Pine Tree',
+      snowpine: 'Snow Pine',
+      cactus: 'Cactus',
+      tree: 'Timber',
+      wood: 'Timber',
+      stone: 'Stone',
+      iron: 'Iron',
+      gold: 'Gold',
+      crystal: 'Crystal',
+    };
+    let tagUsed = 0;
+    if (!inKingdom && this.camDist < 36) {
+      const selRes = this.selected?.kind === 'resource' ? this.selected.ref : null;
+      const candidates: Array<{ node: ResourceNode; score: number }> = [];
+      for (const ch of this.loadedChunks.values()) {
+        for (const r of ch.resources) {
+          if (r.remaining <= 0) continue;
+          const dist = Math.hypot(r.tx + 0.5 - this.camTarget.x, r.ty + 0.5 - this.camTarget.z);
+          const isSel = selRes === r;
+          const isPartial = r.remaining < r.amt;
+          if (!isSel && !isPartial && dist > 26) continue;
+          candidates.push({ node: r, score: isSel ? -100 : isPartial ? dist - 20 : dist });
+        }
+      }
+      candidates.sort((a, b) => a.score - b.score);
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      for (let i = 0; i < candidates.length && tagUsed < POOL_MAX; i++) {
+        const r = candidates[i].node;
+        const scr = this.projectToScreen(r.tx + 0.5, 1.38, r.ty + 0.5);
+        if (!scr || scr.x < -50 || scr.x > vw + 50 || scr.y < 36 || scr.y > vh - 40) continue;
+        const slot = this.resourceTagPool[tagUsed++];
+        slot.el.style.display = 'flex';
+        slot.el.style.left = `${scr.x}px`;
+        slot.el.style.top = `${scr.y}px`;
+        const label = resLabels[r.kind] || r.resType.charAt(0).toUpperCase() + r.resType.slice(1);
+        slot.labelEl.textContent = `Lv.${r.level} ${label}`;
+        slot.fillEl.style.width = `${Math.max(0, Math.min(100, (r.remaining / Math.max(1, r.amt)) * 100))}%`;
+        slot.fillEl.style.backgroundColor = resColors[r.resType] || '#facc15';
+        slot.capEl.textContent = `${fmtCompact(r.remaining)}/${fmtCompact(r.amt)}`;
+      }
+    }
+    for (let i = tagUsed; i < this.resourceTagPool.length; i++) {
+      this.resourceTagPool[i].el.style.display = 'none';
     }
     for(const b of this.buildings){
       const hit=this.impactReactions.get(b.mesh);
@@ -7057,7 +7371,49 @@ export class RealmEngine {
       const f = this.fallenVisuals[i];
       f.age += dt;
       const t = Math.min(1, f.age / Math.max(0.1, f.duration));
-      if (f.isMonster) {
+      if (f.isTree) {
+        // Realistic timber fall: creak lean -> accelerating gravity topple -> subtle bounce -> sink into earth.
+        let angle = 0;
+        let sinkY = 0;
+        if (t < 0.16) {
+          const ct = t / 0.16;
+          angle = Math.sin(ct * Math.PI * 3) * 0.055 * (1 - ct * 0.4) + 0.07 * ct;
+        } else if (t < 0.52) {
+          const ft = (t - 0.16) / 0.36;
+          angle = 0.07 + (Math.PI * 0.48 - 0.07) * (ft * ft);
+        } else if (t < 0.64) {
+          if (!f.impactDone) {
+            f.impactDone = true;
+            const ix = f.x ?? f.mesh.position.x;
+            const iz = f.z ?? f.mesh.position.z;
+            const dirX = -(f.fallAxisZ ?? 0);
+            const dirZ = f.fallAxisX ?? 1;
+            const canopyX = ix + dirX * 1.15;
+            const canopyZ = iz + dirZ * 1.15;
+            this.spawnBurst(canopyX, 0.25, canopyZ, 0x4d7c0f, 9);
+            this.spawnBurst(canopyX, 0.18, canopyZ, 0x8d6748, 6);
+            if (!inKingdom) {
+              this.worldEffects.dustWisp(canopyX, 0.25, canopyZ, 1.0, false);
+              sfx.hit({ x: canopyX, z: canopyZ });
+            }
+          }
+          const bt = (t - 0.52) / 0.12;
+          angle = Math.PI * 0.48 - Math.sin(bt * Math.PI) * 0.085;
+        } else if (t < 0.82) {
+          angle = Math.PI * 0.48;
+        } else {
+          const st = (t - 0.82) / 0.18;
+          angle = Math.PI * 0.48;
+          sinkY = -0.35 * st;
+          if (f.stumpMesh) {
+            f.stumpMesh.position.y = -0.26 * st;
+          }
+        }
+        const ax = f.fallAxisX ?? 0;
+        const az = f.fallAxisZ ?? 1;
+        f.mesh.quaternion.setFromAxisAngle(_projVec.set(ax, 0, az).normalize(), angle);
+        f.mesh.position.y = sinkY;
+      } else if (f.isMonster) {
         const ease = t * t;
         f.mesh.rotation.x = f.startXRot + Math.PI * 0.44 * ease;
         f.mesh.rotation.z = f.startZRot + 0.34 * ease;
@@ -7085,6 +7441,7 @@ export class RealmEngine {
       }
       if (t >= 1) {
         this.fxGroup.remove(f.mesh);
+        if (f.stumpMesh) this.fxGroup.remove(f.stumpMesh);
         this.fallenVisuals.splice(i, 1);
       }
     }
@@ -7099,6 +7456,15 @@ export class RealmEngine {
     this.kingdomEffects.setCameraQuaternion(this.camera.quaternion);
     this.worldEffects.update(dt);
     this.kingdomEffects.update(dt);
+
+    // 8b. Animate equipped castle skin aura rings on World Map player Citadels
+    if (!inKingdom) {
+      for (const b of this.buildings) {
+        if (!b.isEnemy && b.type === 'citadel') {
+          updateCastleAuraGroup(b.mesh, this.time);
+        }
+      }
+    }
 
     // 9. Floating labels
     for (let i = this.floatTexts.length - 1; i >= 0; i--) {
@@ -7153,6 +7519,16 @@ export class RealmEngine {
     this.impactReactions.clear();this.fallenVisuals.length=0;
     this.kingdomLabelEls.forEach((el) => el.remove());
     this.kingdomLabelEls.clear();
+    this.resourceTagPool.forEach((slot) => slot.el.remove());
+    this.resourceTagPool = [];
+    this.fallenVisuals.forEach((f) => {
+      this.fxGroup.remove(f.mesh);
+      if (f.stumpMesh) this.fxGroup.remove(f.stumpMesh);
+    });
+    this.stumpBarkGeo.dispose();
+    this.stumpTopGeo.dispose();
+    this.stumpBarkMat.dispose();
+    this.stumpTopMat.dispose();
 
     this.targetSelRing?.geometry.dispose();
     (this.targetSelRing?.material as THREE.Material | undefined)?.dispose();

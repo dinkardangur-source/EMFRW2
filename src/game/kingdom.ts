@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { animateWaveFlags, ModelLibrary, WaveFlagEntry } from './models';
 import { createHighlandTerrain, createHighlandForest, highlandHeight } from './himalayanLandscape';
 import { GroundingShadows } from './groundingShadows';
+import { CastleSkinDef } from './castleSkins';
+import { applyCastleSkinToGroup, updateCastleAuraGroup } from './castleSkinVisual';
 import {
   CASTLE_ROTATION_RAD,
   KINGDOM_LANDMARKS,
@@ -3151,7 +3153,12 @@ export class KingdomScene {
     this.fountainSurge = 1.4;
   }
 
+  applyCastleSkin(skin: CastleSkinDef, enchantLevel: number): void {
+    applyCastleSkinToGroup(this.castleMount, skin, enchantLevel, 5.1, 8.8);
+  }
+
   update(dt: number, time: number, emissiveBoost: number): void {
+    updateCastleAuraGroup(this.castleMount, time);
     // 1. Research Lab astrolabe spin & prism bob
     if (this.astrolabeOuter) {
       this.astrolabeOuter.rotation.x = time * 0.9;
