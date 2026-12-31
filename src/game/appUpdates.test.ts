@@ -3,9 +3,12 @@ import {
   APK_SIGNING_SETUP_STEPS,
   compareVersions,
   formatBytesMb,
+  getDirectReleaseApkUrl,
+  getDirectVersionManifestUrl,
   isDebugApkAsset,
   isSafeGithubUrl,
   normalizeRepoSlug,
+  parseVersionManifestJson,
   pickPreferredApkAsset,
   pickPreferredWebBundleAsset,
 } from './appUpdates';
@@ -45,5 +48,37 @@ assert.equal(isDebugApkAsset('EMFRW2-debug.apk'), true);
 assert.equal(isDebugApkAsset('https://github.com/dinkardangur-source/EMFRW2/releases/download/v1/EMFRW2-debug.apk'), true);
 assert.equal(isDebugApkAsset('EMFRW2-release.apk'), false);
 assert.ok(APK_SIGNING_SETUP_STEPS.length >= 4);
+
+assert.equal(
+  getDirectReleaseApkUrl('dinkardangur-source/EMFRW2'),
+  'https://github.com/dinkardangur-source/EMFRW2/releases/latest/download/EMFRW2-release.apk',
+);
+assert.equal(
+  getDirectVersionManifestUrl('dinkardangur-source/EMFRW2'),
+  'https://github.com/dinkardangur-source/EMFRW2/releases/latest/download/version.json',
+);
+
+const parsed = parseVersionManifestJson(
+  {
+    version: '1.0.13',
+    tag: 'v1.0.13',
+    signed: true,
+    apkFile: 'EMFRW2-release.apk',
+    apkSizeBytes: 13185052,
+    apkUrl: 'https://github.com/dinkardangur-source/EMFRW2/releases/download/v1.0.13/EMFRW2-release.apk',
+    webBundleFile: 'EMFRW2-web.zip',
+    webBundleSizeBytes: 9200041,
+    webBundleUrl: 'https://github.com/dinkardangur-source/EMFRW2/releases/download/v1.0.13/EMFRW2-web.zip',
+  },
+  'dinkardangur-source/EMFRW2',
+  '1.0.11',
+);
+assert.equal(parsed?.ok, true);
+if (parsed?.ok) {
+  assert.equal(parsed.release.isNewer, true);
+  assert.equal(parsed.release.apkSizeBytes, 13185052);
+  assert.equal(parsed.release.webBundleSizeBytes, 9200041);
+  assert.equal(parsed.release.isDebugApk, false);
+}
 
 console.log('appUpdates tests passed!');

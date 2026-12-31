@@ -24,10 +24,14 @@ import {
   DEFAULT_GITHUB_REPO,
   DEVELOPER_NAME,
   ReleaseInfo,
+  applyInGameOtaUpdate,
   checkLatestGithubRelease,
-  formatBytesMb,
-  readUpdateConfig,
   downloadAndInstallApk,
+  formatBytesMb,
+  getDirectReleaseApkUrl,
+  getDirectReleasesPageUrl,
+  getEffectiveAppVersion,
+  readUpdateConfig,
   writeUpdateConfig,
 } from '../../game/appUpdates';
 import {
@@ -104,6 +108,10 @@ export function ProfileDashboardModal({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(initialRelease);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [installedVer, setInstalledVer] = useState<string>(APP_VERSION);
+  const [updatingNow, setUpdatingNow] = useState(false);
+  const [updatePct, setUpdatePct] = useState<number | null>(null);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
   const [showSigningGuide, setShowSigningGuide] = useState(Boolean(initialRelease?.isDebugApk));
 
   useEffect(() => {
@@ -113,7 +121,10 @@ export function ProfileDashboardModal({
   const runUpdateCheck = useCallback(async (repoToCheck: string) => {
     setCheckingUpdate(true);
     setUpdateError(null);
-    const res = await checkLatestGithubRelease(repoToCheck, APP_VERSION);
+    setUpdateMsg(null);
+    const effectiveVer = await getEffectiveAppVersion(APP_VERSION);
+    setInstalledVer(effectiveVer);
+    const res = await checkLatestGithubRelease(repoToCheck, effectiveVer);
     const nextCfg = { ...updCfg, repo: repoToCheck.trim(), lastCheckedAt: Date.now() };
     setUpdCfg(nextCfg);
     writeUpdateConfig(nextCfg);
@@ -126,7 +137,49 @@ export function ProfileDashboardModal({
     setCheckingUpdate(false);
   }, [updCfg]);
 
+  const handleProfileUpdateNow = useCallback(async (rel: ReleaseInfo) => {
+    if (updatingNow) return;
+    setUpdatingNow(true);
+    setUpdateError(null);
+    setUpdateMsg(null);
+    setUpdatePct(0);
+    try {
+      if (rel.webBundleUrl) {
+        const otaRes = await applyInGameOtaUpdate(rel.webBundleUrl, rel.version, (pct) => {
+          setUpdatePct(pct);
+        });
+        if (otaRes.mode === 'ota_applied') {
+          setUpdateMsg(`Updated to ${rel.tagName}! Reloading...`);
+          window.setTimeout(() => window.location.reload(), 600);
+          return;
+        }
+        if (otaRes.mode === 'failed') {
+          setUpdateError(otaRes.error || 'In-game update failed. Try Direct APK download.');
+          return;
+        }
+      }
+      if (rel.apkUrl && !rel.isDebugApk) {
+        const apkRes = await downloadAndInstallApk(rel.apkUrl, 'EMFRW2-release.apk', (pct) => {
+          setUpdatePct(pct);
+        });
+        if (apkRes.mode === 'native_started') {
+          setUpdateMsg('Android installer opened. Tap Update to finish.');
+        } else if (apkRes.mode === 'needs_permission') {
+          setUpdateMsg('Allow "Install unknown apps" for EMFRW2, then tap Update Now again.');
+        } else if (apkRes.error) {
+          setUpdateError(apkRes.error);
+        } else {
+          setUpdateMsg('APK download started.');
+        }
+      }
+    } finally {
+      setUpdatingNow(false);
+      setUpdatePct(null);
+    }
+  }, [updatingNow]);
+
   useEffect(() => {
+    void getEffectiveAppVersion(APP_VERSION).then(setInstalledVer);
     if (updCfg.autoCheck && updCfg.repo.trim()) {
       void runUpdateCheck(updCfg.repo);
     }
@@ -624,7 +677,7 @@ export function ProfileDashboardModal({
                           Game Updates &amp; Android Release
                         </div>
                         <div className="text-[10px] text-[#c8b08a] font-mono-num">
-                          Installed: v{APP_VERSION}{APP_BUILD > 0 ? ` (#${APP_BUILD})` : ''} · Developed by {DEVELOPER_NAME}
+                          Installed: v{installedVer}{APP_BUILD > 0 ? ` (#${APP_BUILD})` : ''} · Developed by {DEVELOPER_NAME}
                         </div>
                       </div>
                     </div>
@@ -676,9 +729,34 @@ export function ProfileDashboardModal({
                     </button>
                   </div>
 
+                  {updateMsg && (
+                    <div className="text-[10.5px] text-[#86efac] leading-snug">
+                      {updateMsg}
+                    </div>
+                  )}
+
                   {updateError && (
-                    <div className="text-[10.5px] text-[#fca5a5] leading-snug">
-                      {updateError}
+                    <div className="rounded-lg bg-[#1c1010]/90 border border-rose-400/40 p-2.5 flex flex-col gap-2 text-[10.5px]">
+                      <div className="text-[#fca5a5] leading-snug">{updateError}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <a
+                          href={getDirectReleaseApkUrl(repoDraft || DEFAULT_GITHUB_REPO)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="ornate-btn-gold rounded-lg px-2.5 py-1 text-[10.5px] font-bold flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Download Latest APK</span>
+                        </a>
+                        <a
+                          href={getDirectReleasesPageUrl(repoDraft || DEFAULT_GITHUB_REPO)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="ornate-btn rounded-lg px-2.5 py-1 text-[10.5px] font-semibold whitespace-nowrap"
+                        >
+                          Open Releases
+                        </a>
+                      </div>
                     </div>
                   )}
 
@@ -698,11 +776,11 @@ export function ProfileDashboardModal({
                           >
                             {releaseInfo.isNewer ? 'Update Available' : 'Up to Date'}
                           </span>
-                          {releaseInfo.apkSizeBytes > 0 && (
+                          {(releaseInfo.webBundleSizeBytes || releaseInfo.apkSizeBytes) ? (
                             <span className="font-mono-num text-[10px] text-[#c8b08a]">
-                              {formatBytesMb(releaseInfo.apkSizeBytes)}
+                              {formatBytesMb(releaseInfo.webBundleSizeBytes || releaseInfo.apkSizeBytes)}
                             </span>
-                          )}
+                          ) : null}
                         </div>
                         {releaseInfo.publishedAt && (
                           <div className="text-[10px] text-[#c8b08a] mt-0.5">
@@ -720,14 +798,21 @@ export function ProfileDashboardModal({
                           >
                             Debug Key — Fix
                           </button>
-                        ) : releaseInfo.apkUrl ? (
+                        ) : (releaseInfo.webBundleUrl || releaseInfo.apkUrl) ? (
                           <button
                             type="button"
-                            onClick={() => { void downloadAndInstallApk(releaseInfo.apkUrl!, 'EMFRW2-release.apk'); }}
-                            className="ornate-btn-gold rounded-lg px-3 py-1.5 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                            disabled={updatingNow}
+                            onClick={() => { void handleProfileUpdateNow(releaseInfo); }}
+                            className="ornate-btn-gold rounded-lg px-3 py-1.5 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-60"
                           >
                             <Download className="w-3.5 h-3.5" />
-                            <span>Update Now</span>
+                            <span>
+                              {updatingNow
+                                ? updatePct !== null && updatePct >= 0
+                                  ? `Updating ${updatePct}%`
+                                  : 'Updating...'
+                                : 'Update Now'}
+                            </span>
                           </button>
                         ) : (
                           <a

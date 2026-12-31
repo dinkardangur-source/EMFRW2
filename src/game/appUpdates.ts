@@ -159,6 +159,7 @@ export function formatBytesMb(bytes: number): string {
 
 interface ApkUpdaterPlugin {
   getOtaState?(): Promise<{ serverBasePath: string; otaVersion: string; apkVersion: string; hasOta?: boolean }>;
+  fetchLatestVersionJson?(opts: { url: string }): Promise<{ json?: string }>;
   downloadAndApplyOta?(opts: { url: string; version: string }): Promise<{ applied?: boolean; version?: string; path?: string }>;
   canInstallPackages(): Promise<{ allowed: boolean }>;
   openInstallPermissionSettings(): Promise<void>;
@@ -308,62 +309,111 @@ export function pickPreferredWebBundleAsset(
   return zips.find((a) => (a.name || '').toLowerCase().includes('emfrw2-web')) || zips[0];
 }
 
+export function getDirectReleaseApkUrl(repoInput: string = DEFAULT_GITHUB_REPO): string {
+  const slug = normalizeRepoSlug(repoInput || DEFAULT_GITHUB_REPO) || DEFAULT_GITHUB_REPO;
+  return `https://github.com/${slug}/releases/latest/download/EMFRW2-release.apk`;
+}
+
+export function getDirectReleasesPageUrl(repoInput: string = DEFAULT_GITHUB_REPO): string {
+  const slug = normalizeRepoSlug(repoInput || DEFAULT_GITHUB_REPO) || DEFAULT_GITHUB_REPO;
+  return `https://github.com/${slug}/releases/latest`;
+}
+
+export function getDirectVersionManifestUrl(repoInput: string = DEFAULT_GITHUB_REPO): string {
+  const slug = normalizeRepoSlug(repoInput || DEFAULT_GITHUB_REPO) || DEFAULT_GITHUB_REPO;
+  return `https://github.com/${slug}/releases/latest/download/version.json`;
+}
+
+export function parseVersionManifestJson(
+  data: {
+    version?: string;
+    tag?: string;
+    notes?: string;
+    builtAt?: string;
+    apkFile?: string;
+    apkSizeBytes?: number;
+    apkUrl?: string;
+    webBundleFile?: string;
+    webBundleSizeBytes?: number;
+    webBundleUrl?: string;
+    releaseUrl?: string;
+    signed?: boolean;
+  } | null | undefined,
+  slug: string,
+  currentVersion: string,
+): UpdateCheckResult | null {
+  if (!data || typeof data !== 'object') return null;
+  const version = (data.version || data.tag || '').trim().replace(/^v/i, '');
+  if (!version) return null;
+  const tagName = (data.tag || `v${version}`).trim();
+  const apkFile = (data.apkFile || 'EMFRW2-release.apk').trim();
+  const safeApk = isSafeGithubUrl(data.apkUrl, slug)
+    ? data.apkUrl
+    : `https://github.com/${slug}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(apkFile)}`;
+  const safeBundle = isSafeGithubUrl(data.webBundleUrl, slug)
+    ? data.webBundleUrl
+    : data.webBundleFile
+      ? `https://github.com/${slug}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(data.webBundleFile)}`
+      : null;
+  const safeHtml = isSafeGithubUrl(data.releaseUrl, slug)
+    ? data.releaseUrl
+    : `https://github.com/${slug}/releases/tag/${encodeURIComponent(tagName)}`;
+  return {
+    ok: true,
+    release: {
+      tagName,
+      version,
+      name: `EMFRW2 ${tagName}`,
+      notes: (data.notes || '').trim(),
+      publishedAt: data.builtAt || '',
+      apkUrl: safeApk,
+      apkSizeBytes: Number(data.apkSizeBytes) > 0 ? Number(data.apkSizeBytes) : 0,
+      webBundleUrl: safeBundle,
+      webBundleSizeBytes: Number(data.webBundleSizeBytes) > 0 ? Number(data.webBundleSizeBytes) : 0,
+      htmlUrl: safeHtml,
+      isNewer: compareVersions(version, currentVersion) > 0,
+      isDebugApk: data.signed === false || isDebugApkAsset(apkFile) || isDebugApkAsset(safeApk),
+    },
+  };
+}
+
+async function checkNativeVersionManifest(
+  slug: string,
+  currentVersion: string,
+): Promise<UpdateCheckResult | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const res = await ApkUpdater.fetchLatestVersionJson?.({
+      url: getDirectVersionManifestUrl(slug),
+    });
+    if (!res?.json) return null;
+    const parsed = JSON.parse(res.json);
+    return parseVersionManifestJson(parsed, slug, currentVersion);
+  } catch {
+    return null;
+  }
+}
+
 async function checkRawVersionManifest(
   slug: string,
   currentVersion: string,
 ): Promise<UpdateCheckResult | null> {
-  try {
-    const res = await fetch(`https://raw.githubusercontent.com/${slug}/main/version.json`, {
-      cache: 'no-store',
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      version?: string;
-      tag?: string;
-      notes?: string;
-      builtAt?: string;
-      apkFile?: string;
-      apkUrl?: string;
-      webBundleFile?: string;
-      webBundleUrl?: string;
-      releaseUrl?: string;
-      signed?: boolean;
-    };
-    const version = (data.version || data.tag || '').trim().replace(/^v/i, '');
-    if (!version) return null;
-    const tagName = (data.tag || `v${version}`).trim();
-    const apkFile = (data.apkFile || 'EMFRW2-release.apk').trim();
-    const safeApk = isSafeGithubUrl(data.apkUrl, slug)
-      ? data.apkUrl
-      : `https://github.com/${slug}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(apkFile)}`;
-    const safeBundle = isSafeGithubUrl(data.webBundleUrl, slug)
-      ? data.webBundleUrl
-      : data.webBundleFile
-        ? `https://github.com/${slug}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(data.webBundleFile)}`
-        : null;
-    const safeHtml = isSafeGithubUrl(data.releaseUrl, slug)
-      ? data.releaseUrl
-      : `https://github.com/${slug}/releases/tag/${encodeURIComponent(tagName)}`;
-    return {
-      ok: true,
-      release: {
-        tagName,
-        version,
-        name: `EMFRW2 ${tagName}`,
-        notes: (data.notes || '').trim(),
-        publishedAt: data.builtAt || '',
-        apkUrl: safeApk,
-        apkSizeBytes: 0,
-        webBundleUrl: safeBundle,
-        webBundleSizeBytes: 0,
-        htmlUrl: safeHtml,
-        isNewer: compareVersions(version, currentVersion) > 0,
-        isDebugApk: data.signed === false || isDebugApkAsset(apkFile) || isDebugApkAsset(safeApk),
-      },
-    };
-  } catch {
-    return null;
+  const candidates = [
+    getDirectVersionManifestUrl(slug),
+    `https://raw.githubusercontent.com/${slug}/main/version.json`,
+  ];
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const parsed = parseVersionManifestJson(data, slug, currentVersion);
+      if (parsed) return parsed;
+    } catch {
+      // CORS or 404 — try next candidate
+    }
   }
+  return null;
 }
 
 export async function checkLatestGithubRelease(
@@ -372,6 +422,11 @@ export async function checkLatestGithubRelease(
 ): Promise<UpdateCheckResult> {
   const slug = normalizeRepoSlug(repoInput || DEFAULT_GITHUB_REPO) || DEFAULT_GITHUB_REPO;
 
+  // 1) On native Android, read the release's version.json directly (zero API rate limits, zero CORS).
+  const nativeManifest = await checkNativeVersionManifest(slug, currentVersion);
+  if (nativeManifest) return nativeManifest;
+
+  // 2) Standard GitHub Releases API check (includes asset sizes).
   try {
     const res = await fetch(`https://api.github.com/repos/${slug}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json' },
@@ -380,7 +435,10 @@ export async function checkLatestGithubRelease(
     if (res.status === 403 || res.status === 429) {
       const fallback = await checkRawVersionManifest(slug, currentVersion);
       if (fallback) return fallback;
-      return { ok: false, error: 'GitHub rate limit reached. Try again in a few minutes.' };
+      return {
+        ok: false,
+        error: 'GitHub API limit reached. Use the direct download button below to get the latest release.',
+      };
     }
     if (res.status === 404) {
       const fallback = await checkRawVersionManifest(slug, currentVersion);
@@ -388,7 +446,9 @@ export async function checkLatestGithubRelease(
       return { ok: false, error: `No release published yet for ${slug}. Push to GitHub to trigger the APK build.` };
     }
     if (!res.ok) {
-      return { ok: false, error: `Could not reach GitHub (${res.status}).` };
+      const fallback = await checkRawVersionManifest(slug, currentVersion);
+      if (fallback) return fallback;
+      return { ok: false, error: `Could not reach GitHub (${res.status}). Use direct download below.` };
     }
 
     const data = (await res.json()) as {
@@ -437,6 +497,8 @@ export async function checkLatestGithubRelease(
       },
     };
   } catch {
-    return { ok: false, error: 'Network unavailable. Check your connection and retry.' };
+    const fallback = await checkRawVersionManifest(slug, currentVersion);
+    if (fallback) return fallback;
+    return { ok: false, error: 'Network unavailable. Check your connection or use direct download below.' };
   }
 }
