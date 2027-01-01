@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-apk:
@@ -14,6 +14,19 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Require permanent signing credentials before build
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Configure the four permanent Android signing secrets before building."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -625,16 +638,7 @@ jobs:
           }
           EOF
 
-      - name: Restore cached signing keystore (fallback when GitHub Secrets are unset)
-        id: cache_ks
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.emfrw2-signing
-          key: emfrw2-release-keystore-v1-${{ github.run_id }}
-          restore-keys: |
-            emfrw2-release-keystore-v1-
-
-      - name: Configure consistent release signing key & monotonic versionCode
+      - name: Configure permanent release signing key
         id: sign
         shell: bash
         env:
@@ -645,50 +649,24 @@ jobs:
           VERSION_CODE: ${{ steps.ver.outputs.version_code }}
           VERSION_NAME: ${{ steps.ver.outputs.version }}
         run: |
-          GRADLE_FILE="android/app/build.gradle"
-          sed -i "s/versionCode [0-9]\+/versionCode ${VERSION_CODE}/" "$GRADLE_FILE"
-          sed -i "s/versionName \"[^\"]*\"/versionName \"${VERSION_NAME}\"/" "$GRADLE_FILE"
-
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > android/app/release.keystore
-            echo "SIGN_MODE=secrets" >> "$GITHUB_ENV"
-            echo "KEY_MODE=secrets" >> "$GITHUB_OUTPUT"
-            echo "Using permanent GitHub Secrets release keystore."
-          else
-            mkdir -p "$HOME/.emfrw2-signing"
-            KS_FILE="$HOME/.emfrw2-signing/emfrw2-release.jks"
-            KS_ENV="$HOME/.emfrw2-signing/signing.env"
-            if [ ! -f "$KS_FILE" ] || [ ! -f "$KS_ENV" ]; then
-              RAND_PASS="$(openssl rand -hex 24)"
-              keytool -genkeypair -v \
-                -keystore "$KS_FILE" \
-                -alias emfrw2 \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -storepass "$RAND_PASS" \
-                -keypass "$RAND_PASS" \
-                -dname "CN=EMFRW2,O=Dinkar,C=NP"
-              cat > "$KS_ENV" <<ENVEOF
-          KEYSTORE_PASS=${RAND_PASS}
-          KEY_ALIAS=emfrw2
-          KEY_PASS=${RAND_PASS}
-          ENVEOF
-              chmod 600 "$KS_ENV" "$KS_FILE"
-              echo "Generated new consistent EMFRW2 release keystore and saved to Actions cache."
-            else
-              echo "Reusing existing cached EMFRW2 release keystore for conflict-free updates."
-            fi
-            cp "$KS_FILE" android/app/release.keystore
-            set -a
-            source "$KS_ENV"
-            set +a
-            echo "SIGN_MODE=cached" >> "$GITHUB_ENV"
-            echo "KEY_MODE=cached" >> "$GITHUB_OUTPUT"
-            echo "KEYSTORE_PASS=${KEYSTORE_PASS}" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
-            echo "KEY_PASS=${KEY_PASS}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          umask 077
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Permanent release signing requires all four ANDROID_KEYSTORE_* / ANDROID_KEY_* GitHub Actions secrets. No fallback key will be generated."
+            exit 1
           fi
+          GRADLE_FILE="android/app/build.gradle"
+          sed -i "s/versionCode [0-9]\\+/versionCode ${VERSION_CODE}/" "$GRADLE_FILE"
+          sed -i "s/versionName \"[^\"]*\"/versionName \"${VERSION_NAME}\"/" "$GRADLE_FILE"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > android/app/release.keystore
+          keytool -exportcert -keystore android/app/release.keystore -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASS > "$RUNNER_TEMP/emfrw2-signer.der"
+          EXPECTED_SHA="$(sha256sum "$RUNNER_TEMP/emfrw2-signer.der" | cut -d' ' -f1)"
+          if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Cannot determine permanent signing certificate."
+            exit 1
+          fi
+          echo "expected_sha=$EXPECTED_SHA" >> "$GITHUB_OUTPUT"
+          echo "KEY_MODE=secrets" >> "$GITHUB_OUTPUT"
 
           cat >> "$GRADLE_FILE" <<'EOF'
 
@@ -714,39 +692,46 @@ jobs:
           echo "signed=true" >> "$GITHUB_OUTPUT"
           echo "apk_file=EMFRW2-release.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Save cached signing keystore (keeps same key across future builds)
-        if: steps.sign.outputs.KEY_MODE == 'cached'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.emfrw2-signing
-          key: emfrw2-release-keystore-v1-${{ github.run_id }}
-
       - name: Build signed Release APK
         working-directory: android
         env:
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || env.KEYSTORE_PASS }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || env.KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD || env.KEY_PASS }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk ../EMFRW2-release.apk
 
-      - name: Verify APK signature & write Job Summary
+      - name: Verify APK signature and expected permanent certificate
         shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.sign.outputs.expected_sha }}
         run: |
-          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs EMFRW2-release.apk | tee /tmp/apk-cert.txt
-          else
-            ls -lh EMFRW2-release.apk
+          set -euo pipefail
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner is required."
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose --print-certs EMFRW2-release.apk | tee "$RUNNER_TEMP/apk-cert.txt"
+          ACTUAL_SHA="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-cert.txt")"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::APK certificate differs from the configured permanent signer."
+            exit 1
           fi
           {
-            echo "## ✅ EMFRW2 Signed APK + In-Game OTA Bundle Built (${{ steps.ver.outputs.tag }})"
-            echo "- **APK:** \`EMFRW2-release.apk\` (versionCode \`${{ steps.ver.outputs.version_code }}\`)"
-            echo "- **In-Game OTA Bundle:** \`EMFRW2-web.zip\` (updates automatically inside the game with zero APK conflict!)"
-            echo "- **Signing mode:** \`${{ steps.sign.outputs.KEY_MODE }}\` (v1 + v2 enabled for Android 7–16)"
+            echo "## Verified EMFRW2 APK (${{ steps.ver.outputs.tag }})"
+            echo "- Certificate SHA-256: $ACTUAL_SHA"
+            echo "- Permanent GitHub Secrets signer verified."
+            echo "- Artifact only; public promotion requires separate review."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove temporary signing material
+        if: always()
+        shell: bash
+        run: rm -f android/app/release.keystore "$RUNNER_TEMP/emfrw2-signer.der"
 
       - name: Package APK & auto-update version.json
         run: |
@@ -762,7 +747,7 @@ jobs:
             "tag": "${{ steps.ver.outputs.tag }}",
             "build": ${{ github.run_number }},
             "signed": true,
-            "otaEnabled": true,
+            "otaEnabled": false,
             "builtAt": "${{ steps.ver.outputs.built_at }}",
             "repo": "${{ github.repository }}",
             "apkFile": "${APK_FILE}",
@@ -787,19 +772,4 @@ jobs:
             version.json
           retention-days: 90
 
-      - name: Publish GitHub Release (for in-game auto-update)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: "EMFRW2 ${{ steps.ver.outputs.tag }} — Signed APK + Live OTA Update"
-          body: |
-            ## Empire of the Rising Towers (EMFRW2) — ${{ steps.ver.outputs.tag }}
-            **Developed by Dinkar**
-
-            - Build `#${{ github.run_number }}` · Signed: `true` (v1 + v2) · **Live In-Game OTA Enabled**
-            - Download **`${{ steps.sign.outputs.apk_file }}`** below once (uninstall any old `EMFRW2-debug.apk` once first). Every future update downloads and applies **inside the game automatically** via `EMFRW2-web.zip`!
-          make_latest: true
-          files: |
-            ${{ steps.sign.outputs.apk_file }}
-            EMFRW2-web.zip
-            version.json
+      # Deliberately build artifact only pending save-migration and OTA authenticity review.
