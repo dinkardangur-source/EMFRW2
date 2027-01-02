@@ -3,7 +3,12 @@ import { animateWaveFlags, ModelLibrary, WaveFlagEntry } from './models';
 import { createHighlandTerrain, createHighlandForest, highlandHeight } from './himalayanLandscape';
 import { GroundingShadows } from './groundingShadows';
 import { CastleSkinDef } from './castleSkins';
-import { applyCastleSkinToGroup, updateCastleAuraGroup } from './castleSkinVisual';
+import {
+  applyCastleSkinToGroup,
+  ensureBarrierDome,
+  updateBarrierDome,
+  updateCastleAuraGroup,
+} from './castleSkinVisual';
 import {
   CASTLE_ROTATION_RAD,
   KINGDOM_LANDMARKS,
@@ -3102,6 +3107,10 @@ export class KingdomScene {
         if (bType) {
           const mesh = this.models.createBuildingMesh(bType, false);
           mesh.position.y = 0.12;
+          const floater = mesh.userData.floater as THREE.Object3D | undefined;
+          if (floater && typeof mesh.userData.floaterBaseY !== 'number') {
+            mesh.userData.floaterBaseY = floater.position.y;
+          }
           pv.buildingMount.add(mesh);
         }
       }
@@ -3155,10 +3164,13 @@ export class KingdomScene {
 
   applyCastleSkin(skin: CastleSkinDef, enchantLevel: number): void {
     applyCastleSkinToGroup(this.castleMount, skin, enchantLevel, 5.1, 8.8);
+    ensureBarrierDome(this.castleMount, 6.2, 0x34d399, 1.35);
   }
 
-  update(dt: number, time: number, emissiveBoost: number): void {
+  update(dt: number, time: number, emissiveBoost: number, castleShieldActive = false): void {
     updateCastleAuraGroup(this.castleMount, time);
+    ensureBarrierDome(this.castleMount, 6.2, 0x34d399, 1.35);
+    updateBarrierDome(this.castleMount, time, castleShieldActive, 0x34d399, dt);
     // 1. Research Lab astrolabe spin & prism bob
     if (this.astrolabeOuter) {
       this.astrolabeOuter.rotation.x = time * 0.9;
@@ -3304,6 +3316,17 @@ export class KingdomScene {
       const bm = pv.buildingMount.children[0];
       const blades = bm.userData.blades as THREE.Object3D | undefined;
       if (blades) blades.rotation.z += dt * 1.45;
+      const floater = bm.userData.floater as THREE.Object3D | undefined;
+      if (floater) {
+        const baseY =
+          typeof bm.userData.floaterBaseY === 'number'
+            ? (bm.userData.floaterBaseY as number)
+            : floater.position.y;
+        floater.rotation.y += dt * 1.3;
+        floater.position.y = baseY + Math.sin(time * 2.5 + pv.slotId) * 0.08;
+      }
+      const spinner = bm.userData.spinner as THREE.Object3D | undefined;
+      if (spinner) spinner.rotation.z += dt * 1.05;
     }
 
     // 8. Animate patrolling royal guards & walking villagers along paved courtyard avenues

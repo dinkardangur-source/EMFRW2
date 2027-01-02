@@ -35,7 +35,19 @@ export interface WorldLandmarkDef {
   tributeCrystal: number;
   captureRewardGold: number;
   captureRewardCrystal: number;
+  troopTier: 1 | 2 | 3 | 4;
+  tierLabel: 'T1' | 'T2' | 'T3' | 'T4';
+  garrisonTotal: number;
   desc: string;
+}
+
+export interface LandmarkGarrison {
+  tier: 1 | 2 | 3 | 4;
+  tierLabel: 'T1' | 'T2' | 'T3' | 'T4';
+  total: number;
+  magar: number;
+  limbu: number;
+  thakuri: number;
 }
 
 export interface WorldLandmarkState {
@@ -46,6 +58,7 @@ export interface WorldLandmarkState {
   maxHp: number;
   lastTributeAt: number;
   shieldUntil: number;
+  garrison: LandmarkGarrison;
 }
 
 export interface SearchResultItem {
@@ -86,6 +99,178 @@ export interface ChatMessage {
 export const PLAYER_ALLIANCE_TAG = 'HML';
 export const PLAYER_NAME = 'Highland Lord';
 export const CHAT_STORAGE_KEY = 'empire_of_2048_chat_v2';
+
+export const MAX_ALLIANCE_SHRINES = 5;
+export const DAY_MS = 86_400_000;
+export const SHRINE_SHIELD_DAYS = 14;
+export const CONGRESS_SHIELD_DAYS = 28;
+export const CASTLE_STARTER_SHIELD_DAYS = 14;
+
+export function getLandmarkShieldDurationMs(tier: ShrineTier): number {
+  return (tier === 'congress' ? CONGRESS_SHIELD_DAYS : SHRINE_SHIELD_DAYS) * DAY_MS;
+}
+
+export function isShieldActive(shieldUntil?: number, now: number = Date.now()): boolean {
+  return typeof shieldUntil === 'number' && shieldUntil > now;
+}
+
+export function formatShieldDuration(remainingMs: number): string {
+  const ms = Math.max(0, remainingMs);
+  if (ms <= 0) return 'Open';
+  const totalSec = Math.ceil(ms / 1000);
+  const days = Math.floor(totalSec / 86_400);
+  const hours = Math.floor((totalSec % 86_400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (days >= 1) return `${days}d ${String(hours).padStart(2, '0')}h`;
+  if (hours >= 1) return `${hours}h ${String(mins).padStart(2, '0')}m`;
+  if (mins >= 1) return `${mins}m ${String(secs).padStart(2, '0')}s`;
+  return `${secs}s`;
+}
+
+export interface TierGarrisonSpec {
+  troopTier: 1 | 2 | 3 | 4;
+  tierLabel: 'T1' | 'T2' | 'T3' | 'T4';
+  totalTroops: number;
+  magar: number; // 45% infantry
+  limbu: number; // 35% archers
+  thakuri: number; // 20% cavalry
+  statMultiplier: number;
+  guardianHp: number;
+  guardianAtk: number;
+  guardianDef: number;
+}
+
+export const LANDMARK_GARRISON_SIZE = 100_000;
+
+/**
+ * Deterministic T1–T4 garrison stats for every shrine tier and Imperial Congress.
+ * Every landmark stations 100,000 troops split 45% Infantry / 35% Archers / 20% Cavalry.
+ */
+export const TIER_GARRISON_SPECS: Record<ShrineTier, TierGarrisonSpec> = {
+  C: {
+    troopTier: 1,
+    tierLabel: 'T1',
+    totalTroops: LANDMARK_GARRISON_SIZE,
+    magar: 45_000,
+    limbu: 35_000,
+    thakuri: 20_000,
+    statMultiplier: 1.0,
+    guardianHp: 280,
+    guardianAtk: 14,
+    guardianDef: 4,
+  },
+  B: {
+    troopTier: 2,
+    tierLabel: 'T2',
+    totalTroops: LANDMARK_GARRISON_SIZE,
+    magar: 45_000,
+    limbu: 35_000,
+    thakuri: 20_000,
+    statMultiplier: 1.7,
+    guardianHp: 520,
+    guardianAtk: 24,
+    guardianDef: 7,
+  },
+  A: {
+    troopTier: 3,
+    tierLabel: 'T3',
+    totalTroops: LANDMARK_GARRISON_SIZE,
+    magar: 45_000,
+    limbu: 35_000,
+    thakuri: 20_000,
+    statMultiplier: 2.6,
+    guardianHp: 860,
+    guardianAtk: 36,
+    guardianDef: 11,
+  },
+  congress: {
+    troopTier: 4,
+    tierLabel: 'T4',
+    totalTroops: LANDMARK_GARRISON_SIZE,
+    magar: 45_000,
+    limbu: 35_000,
+    thakuri: 20_000,
+    statMultiplier: 4.0,
+    guardianHp: 1600,
+    guardianAtk: 56,
+    guardianDef: 16,
+  },
+};
+
+export function getLandmarkGarrisonSpec(tier: ShrineTier): TierGarrisonSpec {
+  return TIER_GARRISON_SPECS[tier];
+}
+
+export function createFullLandmarkGarrison(tier: ShrineTier): LandmarkGarrison {
+  const s = TIER_GARRISON_SPECS[tier];
+  return {
+    tier: s.troopTier,
+    tierLabel: s.tierLabel,
+    total: s.totalTroops,
+    magar: s.magar,
+    limbu: s.limbu,
+    thakuri: s.thakuri,
+  };
+}
+
+export function computeGarrisonByHp(
+  tier: ShrineTier,
+  hp: number,
+  maxHp: number,
+): LandmarkGarrison {
+  const s = TIER_GARRISON_SPECS[tier];
+  const ratio = maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
+  if (ratio <= 0) {
+    return { tier: s.troopTier, tierLabel: s.tierLabel, total: 0, magar: 0, limbu: 0, thakuri: 0 };
+  }
+  if (ratio >= 1) {
+    return createFullLandmarkGarrison(tier);
+  }
+  const magar = Math.round(s.magar * ratio);
+  const limbu = Math.round(s.limbu * ratio);
+  const thakuri = Math.round(s.thakuri * ratio);
+  return {
+    tier: s.troopTier,
+    tierLabel: s.tierLabel,
+    total: magar + limbu + thakuri,
+    magar,
+    limbu,
+    thakuri,
+  };
+}
+
+export function formatTroopCompact(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(count % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(count % 1_000 === 0 ? 0 : 1)}k`;
+  return String(Math.max(0, Math.round(count)));
+}
+
+export interface LandmarkLink {
+  fromId: string;
+  toId: string;
+  fromTier: ShrineTier;
+  toTier: ShrineTier;
+}
+
+export type LandmarkCaptureReason =
+  | 'ok'
+  | 'already_owned'
+  | 'shielded'
+  | 'limit_reached'
+  | 'missing_link';
+
+export interface LandmarkCaptureStatus {
+  canCapture: boolean;
+  reason: LandmarkCaptureReason;
+  heldCount: number;
+  maxCount: number;
+  requiredIds: string[];
+  requiredNames: string[];
+  heldRequiredIds: string[];
+  shieldUntil?: number;
+  shieldRemainingMs?: number;
+}
 
 export const TIER_COUNTS = {
   C: 14,
@@ -245,9 +430,9 @@ export function generateWorldLandmarks(terrainData?: Uint8Array): WorldLandmarkD
     ty: congPos.ty,
     footprint: 7,
     scale: 1.85,
-    guardianHp: 1400,
-    guardianAtk: 42,
-    guardianDef: 12,
+    guardianHp: TIER_GARRISON_SPECS.congress.guardianHp,
+    guardianAtk: TIER_GARRISON_SPECS.congress.guardianAtk,
+    guardianDef: TIER_GARRISON_SPECS.congress.guardianDef,
     powerBonus: 5000,
     rateBonusPct: 25,
     atkBonusPct: 20,
@@ -255,7 +440,10 @@ export function generateWorldLandmarks(terrainData?: Uint8Array): WorldLandmarkD
     tributeCrystal: 30,
     captureRewardGold: 900,
     captureRewardCrystal: 140,
-    desc: 'Supreme seat of the realm at the world center (1024, 1024). Grants +25% Production, +20% Army ATK, and Royal Tribute.',
+    troopTier: TIER_GARRISON_SPECS.congress.troopTier,
+    tierLabel: TIER_GARRISON_SPECS.congress.tierLabel,
+    garrisonTotal: TIER_GARRISON_SPECS.congress.totalTroops,
+    desc: 'Supreme seat of the realm at the world center (1024, 1024). Defended by 100,000 T4 elite troops (+25% Production, +20% Army ATK).',
   });
 
   // 2. Four (4) A Shrines — Red light (280 km diagonal ring around Congress)
@@ -277,9 +465,9 @@ export function generateWorldLandmarks(terrainData?: Uint8Array): WorldLandmarkD
       ty: pos.ty,
       footprint: 3,
       scale: 1.25,
-      guardianHp: 720,
-      guardianAtk: 28,
-      guardianDef: 8,
+      guardianHp: TIER_GARRISON_SPECS.A.guardianHp,
+      guardianAtk: TIER_GARRISON_SPECS.A.guardianAtk,
+      guardianDef: TIER_GARRISON_SPECS.A.guardianDef,
       powerBonus: 1800,
       rateBonusPct: 10,
       atkBonusPct: 10,
@@ -287,7 +475,10 @@ export function generateWorldLandmarks(terrainData?: Uint8Array): WorldLandmarkD
       tributeCrystal: 15,
       captureRewardGold: 420,
       captureRewardCrystal: 55,
-      desc: 'Tier A Red-Light War Shrine guarding the Congress. Grants +10% Production and +10% Army ATK.',
+      troopTier: TIER_GARRISON_SPECS.A.troopTier,
+      tierLabel: TIER_GARRISON_SPECS.A.tierLabel,
+      garrisonTotal: TIER_GARRISON_SPECS.A.totalTroops,
+      desc: 'Tier A Red-Light War Shrine guarded by 100,000 T3 troops. Grants +10% Production and +10% Army ATK.',
     });
   }
 
@@ -310,9 +501,9 @@ export function generateWorldLandmarks(terrainData?: Uint8Array): WorldLandmarkD
       ty: pos.ty,
       footprint: 3,
       scale: 1.05,
-      guardianHp: 440,
-      guardianAtk: 20,
-      guardianDef: 5,
+      guardianHp: TIER_GARRISON_SPECS.B.guardianHp,
+      guardianAtk: TIER_GARRISON_SPECS.B.guardianAtk,
+      guardianDef: TIER_GARRISON_SPECS.B.guardianDef,
       powerBonus: 950,
       rateBonusPct: 5,
       atkBonusPct: 6,
@@ -320,7 +511,10 @@ export function generateWorldLandmarks(terrainData?: Uint8Array): WorldLandmarkD
       tributeCrystal: 9,
       captureRewardGold: 240,
       captureRewardCrystal: 30,
-      desc: 'Tier B Purple-Light Arcane Shrine. Grants +5% Production and +6% Army ATK.',
+      troopTier: TIER_GARRISON_SPECS.B.troopTier,
+      tierLabel: TIER_GARRISON_SPECS.B.tierLabel,
+      garrisonTotal: TIER_GARRISON_SPECS.B.totalTroops,
+      desc: 'Tier B Purple-Light Arcane Shrine guarded by 100,000 T2 troops. Grants +5% Production and +6% Army ATK.',
     });
   }
 
@@ -343,9 +537,9 @@ export function generateWorldLandmarks(terrainData?: Uint8Array): WorldLandmarkD
       ty: pos.ty,
       footprint: 2,
       scale: 0.9,
-      guardianHp: 210,
-      guardianAtk: 12,
-      guardianDef: 3,
+      guardianHp: TIER_GARRISON_SPECS.C.guardianHp,
+      guardianAtk: TIER_GARRISON_SPECS.C.guardianAtk,
+      guardianDef: TIER_GARRISON_SPECS.C.guardianDef,
       powerBonus: 420,
       rateBonusPct: 2.5,
       atkBonusPct: 2.5,
@@ -353,7 +547,10 @@ export function generateWorldLandmarks(terrainData?: Uint8Array): WorldLandmarkD
       tributeCrystal: 4,
       captureRewardGold: 110,
       captureRewardCrystal: 14,
-      desc: 'Tier C Blue-Light Sanctum. Easy first conquest granting +2.5% Production and +2.5% Army ATK.',
+      troopTier: TIER_GARRISON_SPECS.C.troopTier,
+      tierLabel: TIER_GARRISON_SPECS.C.tierLabel,
+      garrisonTotal: TIER_GARRISON_SPECS.C.totalTroops,
+      desc: 'Tier C Blue-Light Sanctum guarded by 100,000 T1 troops. First conquest granting +2.5% Production and +2.5% Army ATK.',
     });
   }
 
@@ -361,7 +558,10 @@ export function generateWorldLandmarks(terrainData?: Uint8Array): WorldLandmarkD
 }
 
 /** Deterministic initial ownership/state for every shrine & Congress. */
-export function createInitialLandmarkStates(defs: WorldLandmarkDef[]): Record<string, WorldLandmarkState> {
+export function createInitialLandmarkStates(
+  defs: WorldLandmarkDef[],
+  now: number = Date.now(),
+): Record<string, WorldLandmarkState> {
   const states: Record<string, WorldLandmarkState> = {};
   for (let i = 0; i < defs.length; i++) {
     const d = defs[i];
@@ -373,6 +573,10 @@ export function createInitialLandmarkStates(defs: WorldLandmarkDef[]): Record<st
           : d.tier === 'B'
             ? i % 3 === 0
             : false;
+    // Every landmark starts with a protective barrier shield:
+    // Imperial Congress for 28 days; all C, B, and A shrines (including neutral) for 14 days.
+    // When the timer expires, the barrier dissolves automatically (shieldUntil = -1).
+    const shieldUntil = now + getLandmarkShieldDurationMs(d.tier);
     states[d.id] = {
       id: d.id,
       owner: isEnemy ? 'enemy' : 'neutral',
@@ -380,10 +584,210 @@ export function createInitialLandmarkStates(defs: WorldLandmarkDef[]): Record<st
       hp: d.guardianHp,
       maxHp: d.guardianHp,
       lastTributeAt: 0,
-      shieldUntil: 0,
+      shieldUntil,
+      garrison: createFullLandmarkGarrison(d.tier),
     };
   }
   return states;
+}
+
+/**
+ * Builds the deterministic nearest-neighbor progression graph:
+ * - Every C Shrine links to its nearest B Shrine (guaranteeing every B has >= 1 incoming C).
+ * - Every B Shrine links to its nearest A Shrine (guaranteeing every A has >= 1 incoming B).
+ * - Every A Shrine links directly to the Imperial Congress.
+ */
+export function buildLandmarkLinks(defs: WorldLandmarkDef[]): LandmarkLink[] {
+  const cList = defs.filter((d) => d.tier === 'C');
+  const bList = defs.filter((d) => d.tier === 'B');
+  const aList = defs.filter((d) => d.tier === 'A');
+  const congress = defs.find((d) => d.tier === 'congress');
+
+  const links: LandmarkLink[] = [];
+  const edgeKeys = new Set<string>();
+  const addLink = (from: WorldLandmarkDef, to: WorldLandmarkDef) => {
+    const key = `${from.id}->${to.id}`;
+    if (edgeKeys.has(key)) return;
+    edgeKeys.add(key);
+    links.push({ fromId: from.id, toId: to.id, fromTier: from.tier, toTier: to.tier });
+  };
+  const nearest = (src: WorldLandmarkDef, pool: WorldLandmarkDef[]): WorldLandmarkDef | undefined => {
+    let best: WorldLandmarkDef | undefined;
+    let bestD = Infinity;
+    for (const cand of pool) {
+      const d = Math.hypot(src.tx - cand.tx, src.ty - cand.ty);
+      if (d < bestD) {
+        bestD = d;
+        best = cand;
+      }
+    }
+    return best;
+  };
+
+  const incomingB = new Set<string>();
+  for (const c of cList) {
+    const nb = nearest(c, bList);
+    if (nb) {
+      addLink(c, nb);
+      incomingB.add(nb.id);
+    }
+  }
+  for (const b of bList) {
+    if (!incomingB.has(b.id)) {
+      const nc = nearest(b, cList);
+      if (nc) addLink(nc, b);
+    }
+  }
+
+  const incomingA = new Set<string>();
+  for (const b of bList) {
+    const na = nearest(b, aList);
+    if (na) {
+      addLink(b, na);
+      incomingA.add(na.id);
+    }
+  }
+  for (const a of aList) {
+    if (!incomingA.has(a.id)) {
+      const nb = nearest(a, bList);
+      if (nb) addLink(nb, a);
+    }
+  }
+
+  if (congress) {
+    for (const a of aList) addLink(a, congress);
+  }
+
+  return links;
+}
+
+/** Counts total shrines + Congress currently occupied by the given alliance tag (default: player alliance). */
+export function countAllianceLandmarks(
+  states: Record<string, WorldLandmarkState>,
+  ownerTag: string = PLAYER_ALLIANCE_TAG,
+): number {
+  let count = 0;
+  const targetIsPlayer = ownerTag === PLAYER_ALLIANCE_TAG;
+  for (const st of Object.values(states)) {
+    if (!st) continue;
+    if (targetIsPlayer ? st.owner === 'player' : st.owner === 'enemy' && st.ownerTag === ownerTag) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Evaluates whether an alliance may capture a landmark under:
+ * 1) Max 5 landmarks per alliance (C + B + A + Congress combined)
+ * 2) Connected chain rule: C is open entry; B/A/Congress require holding a directly linked lower-tier shrine.
+ */
+export function getLandmarkCaptureStatus(
+  landmarkId: string,
+  defs: WorldLandmarkDef[],
+  states: Record<string, WorldLandmarkState>,
+  links: LandmarkLink[],
+  ownerTag: string = PLAYER_ALLIANCE_TAG,
+  now: number = Date.now(),
+): LandmarkCaptureStatus {
+  const def = defs.find((d) => d.id === landmarkId);
+  const st = states[landmarkId];
+  const heldCount = countAllianceLandmarks(states, ownerTag);
+  const maxCount = MAX_ALLIANCE_SHRINES;
+  const targetIsPlayer = ownerTag === PLAYER_ALLIANCE_TAG;
+
+  const isHeldByUs = (id: string) => {
+    const s = states[id];
+    if (!s) return false;
+    return targetIsPlayer ? s.owner === 'player' : s.owner === 'enemy' && s.ownerTag === ownerTag;
+  };
+
+  if (!def || !st) {
+    return {
+      canCapture: false,
+      reason: 'missing_link',
+      heldCount,
+      maxCount,
+      requiredIds: [],
+      requiredNames: [],
+      heldRequiredIds: [],
+    };
+  }
+
+  const incomingLinks = links.filter((l) => l.toId === def.id);
+  const requiredIds = incomingLinks.map((l) => l.fromId);
+  const requiredNames = requiredIds.map((id) => defs.find((d) => d.id === id)?.name ?? id);
+  const heldRequiredIds = requiredIds.filter((id) => isHeldByUs(id));
+  const shieldUntil = st.shieldUntil || 0;
+  const shieldRemainingMs = Math.max(0, shieldUntil - now);
+
+  if (isHeldByUs(def.id)) {
+    return {
+      canCapture: false,
+      reason: 'already_owned',
+      heldCount,
+      maxCount,
+      requiredIds,
+      requiredNames,
+      heldRequiredIds,
+      shieldUntil,
+      shieldRemainingMs,
+    };
+  }
+
+  if (shieldRemainingMs > 0) {
+    return {
+      canCapture: false,
+      reason: 'shielded',
+      heldCount,
+      maxCount,
+      requiredIds,
+      requiredNames,
+      heldRequiredIds,
+      shieldUntil,
+      shieldRemainingMs,
+    };
+  }
+
+  if (def.tier !== 'C' && heldRequiredIds.length === 0) {
+    return {
+      canCapture: false,
+      reason: 'missing_link',
+      heldCount,
+      maxCount,
+      requiredIds,
+      requiredNames,
+      heldRequiredIds,
+      shieldUntil,
+      shieldRemainingMs,
+    };
+  }
+
+  if (heldCount >= maxCount) {
+    return {
+      canCapture: false,
+      reason: 'limit_reached',
+      heldCount,
+      maxCount,
+      requiredIds,
+      requiredNames,
+      heldRequiredIds,
+      shieldUntil,
+      shieldRemainingMs,
+    };
+  }
+
+  return {
+    canCapture: true,
+    reason: 'ok',
+    heldCount,
+    maxCount,
+    requiredIds,
+    requiredNames,
+    heldRequiredIds,
+    shieldUntil,
+    shieldRemainingMs,
+  };
 }
 
 /** Computes aggregate Empire buffs granted by player-captured Shrines & Congress. */
@@ -395,6 +799,8 @@ export function computeLandmarkBuffs(
   capturedB: number;
   capturedA: number;
   holdsCongress: boolean;
+  totalHeld: number;
+  maxAllowed: number;
   rateBonusPct: number;
   atkBonusPct: number;
   powerBonus: number;
@@ -419,7 +825,18 @@ export function computeLandmarkBuffs(
     powerBonus += d.powerBonus;
   }
 
-  return { capturedC, capturedB, capturedA, holdsCongress, rateBonusPct, atkBonusPct, powerBonus };
+  const totalHeld = capturedC + capturedB + capturedA + (holdsCongress ? 1 : 0);
+  return {
+    capturedC,
+    capturedB,
+    capturedA,
+    holdsCongress,
+    totalHeld,
+    maxAllowed: MAX_ALLIANCE_SHRINES,
+    rateBonusPct,
+    atkBonusPct,
+    powerBonus,
+  };
 }
 
 export function sortSearchResults(results: SearchResultItem[]): SearchResultItem[] {

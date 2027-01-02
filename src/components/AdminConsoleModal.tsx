@@ -11,15 +11,21 @@ import {
   RefreshCw,
   Search,
   Shield,
+  ShieldCheck,
   Trash2,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import {
+  AdminConsoleTab,
   AdminMailRecord,
   AdminPlayerRow,
+  AdminRoleRecord,
+  AdminRoleType,
   AllianceRecord,
+  BOOTSTRAP_OWNER_EMAIL,
   GameEventRecord,
   ResourceBundle,
   adminBanPlayer,
@@ -31,19 +37,25 @@ import {
   adminListEvents,
   adminListMail,
   adminListPlayers,
+  adminListRoles,
+  adminRemoveRole,
   adminSaveAlliance,
   adminSaveEvent,
   adminSendMail,
   adminUnbanPlayer,
   adminUpdatePlayerResources,
-  checkIsAdmin,
+  adminUpsertRole,
+  canAccessAdminTab,
+  canManageAdmins,
   formatBanRemaining,
+  getAdminRole,
+  isValidAdminUid,
   sanitizeResourceBundle,
   signInAdminWithPassword,
 } from '../game/adminService';
 import { UserBackupRecord, signOutAccount } from '../game/firebase';
 
-type AdminTab = 'players' | 'alliances' | 'events' | 'mail';
+type AdminTab = AdminConsoleTab;
 
 interface AdminConsoleModalProps {
   currentUser: User | null;
@@ -59,6 +71,7 @@ function fmtNum(n: number): string {
 
 export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsoleModalProps) {
   const [adminUser, setAdminUser] = useState<User | null>(null);
+  const [adminRole, setAdminRole] = useState<AdminRoleType | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -71,6 +84,7 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
   const [alliances, setAlliances] = useState<AllianceRecord[]>([]);
   const [events, setEvents] = useState<GameEventRecord[]>([]);
   const [mails, setMails] = useState<AdminMailRecord[]>([]);
+  const [adminRoles, setAdminRoles] = useState<AdminRoleRecord[]>([]);
 
   // Players tab UI state
   const [search, setSearch] = useState('');
@@ -111,15 +125,36 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
   const [mailBody, setMailBody] = useState('');
   const [mailRewards, setMailRewards] = useState<ResourceBundle>({ ...EMPTY_RES });
 
+  // Admins & Moderators form
+  const [rolePickerSearch, setRolePickerSearch] = useState('');
+  const [roleUid, setRoleUid] = useState('');
+  const [roleLabel, setRoleLabel] = useState('');
+  const [roleType, setRoleType] = useState<AdminRoleType>('moderator');
+  const [roleBusy, setRoleBusy] = useState(false);
+
+  const isSuper = canManageAdmins(adminRole);
+  const isOwnerUser = Boolean(
+    adminUser?.emailVerified && (adminUser.email || '').toLowerCase() === BOOTSTRAP_OWNER_EMAIL,
+  );
+
   useEffect(() => {
     let active = true;
     const verify = async () => {
       setCheckingAuth(true);
       try {
-        if (currentUser && (await checkIsAdmin(currentUser))) {
-          if (active) setAdminUser(currentUser);
+        if (currentUser) {
+          const role = await getAdminRole(currentUser);
+          if (active && role) {
+            setAdminUser(currentUser);
+            setAdminRole(role);
+            if (!canAccessAdminTab(role, 'players')) setTab('players');
+          } else if (active) {
+            setAdminUser(null);
+            setAdminRole(null);
+          }
         } else if (active) {
           setAdminUser(null);
+          setAdminRole(null);
         }
       } finally {
         if (active) setCheckingAuth(false);
@@ -128,6 +163,12 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
     void verify();
     return () => { active = false; };
   }, [currentUser]);
+
+  useEffect(() => {
+    if (adminRole && !canAccessAdminTab(adminRole, tab)) {
+      setTab('players');
+    }
+  }, [adminRole, tab]);
 
   const refreshTab = useCallback(async (targetTab: AdminTab) => {
     setLoading(true);
@@ -138,8 +179,15 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
         setAlliances(await adminListAlliances());
       } else if (targetTab === 'events') {
         setEvents(await adminListEvents());
-      } else {
+      } else if (targetTab === 'mail') {
         setMails(await adminListMail());
+      } else if (targetTab === 'admins') {
+        const [roles, playerRows] = await Promise.all([
+          adminListRoles(),
+          adminListPlayers(),
+        ]);
+        setAdminRoles(roles);
+        setPlayers(playerRows);
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to load admin data.');
@@ -149,8 +197,10 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
   }, [onToast]);
 
   useEffect(() => {
-    if (adminUser) void refreshTab(tab);
-  }, [adminUser, tab, refreshTab]);
+    if (adminUser && adminRole && canAccessAdminTab(adminRole, tab)) {
+      void refreshTab(tab);
+    }
+  }, [adminUser, adminRole, tab, refreshTab]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,9 +208,15 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
     setAuthBusy(true);
     try {
       const authed = await signInAdminWithPassword(loginEmail, loginPassword);
+      const role = await getAdminRole(authed);
+      if (!role) {
+        throw new Error('This account does not have Admin role permissions in /admins.');
+      }
       setAdminUser(authed);
+      setAdminRole(role);
+      setTab('players');
       setLoginPassword('');
-      onToast('Admin Control Panel unlocked.');
+      onToast(role === 'superadmin' ? 'Superadmin Control Panel unlocked.' : 'Moderator Control Panel unlocked.');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Invalid admin credentials.');
     } finally {
@@ -171,6 +227,7 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
   const handleAdminSignOut = async () => {
     await signOutAccount();
     setAdminUser(null);
+    setAdminRole(null);
     onClose();
   };
 
@@ -319,6 +376,61 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
     }
   };
 
+  const handleSaveRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuper || !adminUser) return;
+    const cleanUid = roleUid.trim();
+    const cleanLabel = roleLabel.trim();
+    if (!isValidAdminUid(cleanUid)) {
+      onToast('Enter a valid Firebase UID (letters, numbers, _ or - only).');
+      return;
+    }
+    if (!cleanLabel) {
+      onToast('Enter a display label for this user.');
+      return;
+    }
+    if (cleanUid === adminUser.uid && roleType !== adminRole) {
+      onToast('You cannot demote your own account.');
+      return;
+    }
+    setRoleBusy(true);
+    try {
+      await adminUpsertRole({ uid: cleanUid, role: roleType, label: cleanLabel });
+      onToast(`Saved ${cleanLabel} as ${roleType === 'superadmin' ? 'Superadmin' : 'Moderator'}.`);
+      setRoleUid('');
+      setRoleLabel('');
+      setRoleType('moderator');
+      await refreshTab('admins');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not save admin role.');
+    } finally {
+      setRoleBusy(false);
+    }
+  };
+
+  const handleToggleRole = async (rec: AdminRoleRecord) => {
+    if (!isSuper || !adminUser || rec.uid === adminUser.uid) return;
+    const nextRole: AdminRoleType = rec.role === 'superadmin' ? 'moderator' : 'superadmin';
+    try {
+      await adminUpsertRole({ uid: rec.uid, role: nextRole, label: rec.label });
+      onToast(`${rec.label} is now ${nextRole === 'superadmin' ? 'Superadmin' : 'Moderator'}.`);
+      await refreshTab('admins');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not update role.');
+    }
+  };
+
+  const handleRemoveRole = async (rec: AdminRoleRecord) => {
+    if (!isSuper || !adminUser || rec.uid === adminUser.uid) return;
+    try {
+      await adminRemoveRole(rec.uid);
+      onToast(`Removed admin access for ${rec.label}.`);
+      await refreshTab('admins');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not remove role.');
+    }
+  };
+
   const renderResInputs = (value: ResourceBundle, onChange: (next: ResourceBundle) => void) => (
     <div className="grid grid-cols-5 gap-1.5">
       {(['food', 'wood', 'stone', 'gold', 'crystal'] as const).map((key) => (
@@ -346,9 +458,22 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
               <Shield className="h-5 w-5 text-[#f6d37b]" />
             </div>
             <div className="leading-tight">
-              <h2 className="font-display text-base sm:text-lg font-bold text-[#ffe49c]">
-                Royal Admin Control Panel
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-base sm:text-lg font-bold text-[#ffe49c]">
+                  Royal Admin Control Panel
+                </h2>
+                {adminUser && adminRole && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider border ${
+                      adminRole === 'superadmin'
+                        ? 'border-[#f6d37b]/70 bg-[#5c4310]/80 text-[#fef08a]'
+                        : 'border-[#7dd3fc]/60 bg-[#0c4a6e]/80 text-[#e0f2fe]'
+                    }`}
+                  >
+                    {isOwnerUser ? 'Superadmin · Owner' : adminRole === 'superadmin' ? 'Superadmin' : 'Moderator'}
+                  </span>
+                )}
+              </div>
               <div className="text-[10.5px] text-[#c7af83]">
                 {adminUser ? `Authenticated · ${adminUser.email || adminUser.uid}` : 'Firebase Auth Email & Password Required'}
               </div>
@@ -434,21 +559,24 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
                   { id: 'alliances', label: 'Alliances', icon: Shield },
                   { id: 'events', label: 'Events & Tasks', icon: Calendar },
                   { id: 'mail', label: 'Mail & Gifts', icon: Mail },
-                ] as const).map(({ id, label, icon: Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setTab(id)}
-                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                      tab === id
-                        ? 'bg-[#d4af37] text-[#1a1208]'
-                        : 'bg-[#221a12] text-[#e5cfa8] hover:bg-[#312519]'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{label}</span>
-                  </button>
-                ))}
+                  { id: 'admins', label: 'Admins & Mods', icon: ShieldCheck },
+                ] as const)
+                  .filter(({ id }) => canAccessAdminTab(adminRole, id))
+                  .map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setTab(id)}
+                      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        tab === id
+                          ? 'bg-[#d4af37] text-[#1a1208]'
+                          : 'bg-[#221a12] text-[#e5cfa8] hover:bg-[#312519]'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
               </div>
               <button
                 type="button"
@@ -524,14 +652,16 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
                               <Database className="h-3 w-3 text-[#60a5fa]" />
                               <span>Backups</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => void openEditResources(p)}
-                              className="flex items-center gap-1 rounded-md border border-[#c8a35a]/35 bg-[#231b13] px-2 py-1 text-[10.5px] hover:bg-[#33271a] cursor-pointer"
-                            >
-                              <Gift className="h-3 w-3 text-[#fbbf24]" />
-                              <span>Edit Res</span>
-                            </button>
+                            {isSuper && (
+                              <button
+                                type="button"
+                                onClick={() => void openEditResources(p)}
+                                className="flex items-center gap-1 rounded-md border border-[#c8a35a]/35 bg-[#231b13] px-2 py-1 text-[10.5px] hover:bg-[#33271a] cursor-pointer"
+                              >
+                                <Gift className="h-3 w-3 text-[#fbbf24]" />
+                                <span>Edit Res</span>
+                              </button>
+                            )}
                             {p.ban ? (
                               <button
                                 type="button"
@@ -810,6 +940,187 @@ export function AdminConsoleModal({ currentUser, onToast, onClose }: AdminConsol
                   </div>
                 </div>
               )}
+              {tab === 'admins' && isSuper && (() => {
+                const pq = rolePickerSearch.trim().toLowerCase();
+                const pickMatches = players
+                  .filter((p) =>
+                    !pq
+                    || p.displayName.toLowerCase().includes(pq)
+                    || p.uid.toLowerCase().includes(pq)
+                    || p.kingdomName.toLowerCase().includes(pq),
+                  )
+                  .slice(0, 8);
+                return (
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <form onSubmit={handleSaveRole} className="space-y-3 rounded-xl border border-[#c8a35a]/30 bg-[#17120d]/80 p-3.5">
+                      <h3 className="font-display text-sm font-bold text-[#ffe49c] flex items-center gap-1.5">
+                        <UserPlus className="h-4 w-4 text-[#f6d37b]" />
+                        <span>Add or Update Admin / Moderator</span>
+                      </h3>
+                      <p className="text-[10.5px] leading-relaxed text-[#cbb286]">
+                        Pick an existing player below or paste their Firebase UID manually.
+                        Moderators can manage <strong>Players &amp; Bans</strong> and <strong>Mail &amp; Gifts</strong> using their own Firebase account.
+                      </p>
+
+                      <div className="space-y-1.5 rounded-lg border border-[#c8a35a]/25 bg-[#120e0a]/90 p-2">
+                        <div className="text-[10px] uppercase tracking-wider text-[#d5bc90]">
+                          Quick-Pick from Players
+                        </div>
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#b99f72]" />
+                          <input
+                            type="text"
+                            value={rolePickerSearch}
+                            onChange={(e) => setRolePickerSearch(e.target.value)}
+                            placeholder="Filter players by name, kingdom, or UID..."
+                            className="w-full rounded border border-[#c8a35a]/30 bg-[#18120c] py-1 pl-7 pr-2 text-[11px] text-[#fff1c9] focus:border-[#f6d37b] focus:outline-none"
+                          />
+                        </div>
+                        <div className="max-h-32 space-y-1 overflow-y-auto">
+                          {pickMatches.length === 0 && (
+                            <div className="px-1 py-2 text-[10.5px] text-[#a7926f]">
+                              No matching players found — paste a Firebase UID below.
+                            </div>
+                          )}
+                          {pickMatches.map((p) => (
+                            <button
+                              key={p.uid}
+                              type="button"
+                              onClick={() => {
+                                setRoleUid(p.uid);
+                                setRoleLabel(p.displayName);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-[10.5px] transition-colors cursor-pointer ${
+                                roleUid === p.uid
+                                  ? 'bg-[#3c2d14] border border-[#f6d37b]/60 text-[#fef08a]'
+                                  : 'bg-[#1d150e] hover:bg-[#2a1f15] text-[#e8d3ab]'
+                              }`}
+                            >
+                              <span className="truncate font-semibold">
+                                {p.displayName} <span className="font-normal text-[#b99f72]">· Lv.{p.castleLevel}</span>
+                              </span>
+                              <span className="shrink-0 font-mono-num text-[9.5px] text-[#c7af83]">
+                                {p.uid.slice(0, 10)}…
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <label className="block text-[10.5px] text-[#d5bc90]">
+                        Firebase UID
+                        <input
+                          value={roleUid}
+                          onChange={(e) => setRoleUid(e.target.value)}
+                          required
+                          placeholder="Paste Firebase user UID"
+                          className="mt-0.5 w-full rounded border border-[#c8a35a]/35 bg-[#120e0a] px-2 py-1.5 font-mono-num text-xs text-[#fff1c9]"
+                        />
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="text-[10.5px] text-[#d5bc90]">
+                          Display Label
+                          <input
+                            value={roleLabel}
+                            onChange={(e) => setRoleLabel(e.target.value)}
+                            required
+                            maxLength={64}
+                            placeholder="e.g. Support Mod"
+                            className="mt-0.5 w-full rounded border border-[#c8a35a]/35 bg-[#120e0a] px-2 py-1.5 text-xs text-[#fff1c9]"
+                          />
+                        </label>
+                        <label className="text-[10.5px] text-[#d5bc90]">
+                          Role
+                          <select
+                            value={roleType}
+                            onChange={(e) => setRoleType(e.target.value as AdminRoleType)}
+                            className="mt-0.5 w-full rounded border border-[#c8a35a]/35 bg-[#120e0a] px-2 py-1.5 text-xs text-[#fff1c9]"
+                          >
+                            <option value="moderator">Moderator</option>
+                            <option value="superadmin">Superadmin</option>
+                          </select>
+                        </label>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={roleBusy}
+                        className="ornate-btn-gold flex items-center gap-1 rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{roleBusy ? 'Saving...' : 'Save Role'}</span>
+                      </button>
+                    </form>
+
+                    <div className="space-y-2">
+                      <div className="rounded-xl border border-[#f6d37b]/40 bg-[#2a1f10]/80 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-display text-sm font-bold text-[#ffe6a3]">Owner (Always Superadmin)</div>
+                          <span className="rounded-full border border-[#f6d37b]/70 bg-[#5c4310]/80 px-2 py-0.5 text-[9.5px] font-bold uppercase text-[#fef08a]">
+                            Owner
+                          </span>
+                        </div>
+                        <div className="mt-0.5 font-mono-num text-[10.5px] text-[#d5c097]">
+                          {BOOTSTRAP_OWNER_EMAIL} · Also plays as normal kingdom user
+                        </div>
+                      </div>
+
+                      {adminRoles.length === 0 && (
+                        <div className="rounded-xl border border-[#c8a35a]/20 bg-[#17120d]/70 p-6 text-center text-[#c7af83]">
+                          {loading ? 'Loading admin registry...' : 'No additional admins or moderators added yet.'}
+                        </div>
+                      )}
+                      {adminRoles.map((r) => {
+                        const isSelf = r.uid === adminUser?.uid;
+                        return (
+                          <div key={r.uid} className="rounded-xl border border-[#c8a35a]/25 bg-[#17120d]/80 p-3">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-display text-sm font-bold text-[#ffe6a3]">{r.label}</span>
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold uppercase ${
+                                      r.role === 'superadmin'
+                                        ? 'border-[#f6d37b]/65 bg-[#5c4310]/70 text-[#fef08a]'
+                                        : 'border-[#7dd3fc]/55 bg-[#0c4a6e]/70 text-[#e0f2fe]'
+                                    }`}
+                                  >
+                                    {r.role === 'superadmin' ? 'Superadmin' : 'Moderator'}
+                                  </span>
+                                  {isSelf && (
+                                    <span className="text-[9.5px] text-[#c7af83]">(You)</span>
+                                  )}
+                                </div>
+                                <div className="mt-0.5 break-all font-mono-num text-[10px] text-[#c9b288]">
+                                  UID: {r.uid}
+                                </div>
+                              </div>
+                              {!isSelf && (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleToggleRole(r)}
+                                    className="rounded border border-[#c8a35a]/35 bg-[#231b13] px-2 py-1 text-[10.5px] text-[#e8d3ab] hover:bg-[#33271a] cursor-pointer"
+                                  >
+                                    {r.role === 'superadmin' ? 'Make Mod' : 'Make Super'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRemoveRole(r)}
+                                    className="rounded border border-[#ef4444]/40 bg-[#450a0a]/60 p-1 text-[#fca5a5] hover:bg-[#7f1d1d] cursor-pointer"
+                                    aria-label={`Remove ${r.label}`}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </>
         )}

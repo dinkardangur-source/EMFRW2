@@ -38,6 +38,13 @@ service cloud.firestore {
         && request.auth.token.email == 'dinkardangur@gmail.com';
     }
 
+    function isSuperAdmin() {
+      return isSignedIn()
+        && (isBootstrapOwnerEmail()
+          || (exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+            && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'superadmin'));
+    }
+
     function isAdmin() {
       return isSignedIn()
         && (isBootstrapOwnerEmail()
@@ -257,22 +264,23 @@ service cloud.firestore {
         && data.claimedAt is timestamp;
     }
 
-    // ─── /admins/{uid} (Admin Role Registry) ───
+    // ─── /admins/{uid} (Admin Role Registry — Superadmin Managed) ───
     match /admins/{uid} {
-      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
       allow create: if isValidId(uid)
-        && (isBootstrapOwnerEmail() || isAdmin())
+        && isSuperAdmin()
         && isValidAdminRole(incoming(), uid)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(uid)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidAdminRole(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
-      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+        && incoming().updatedAt == request.time
+        && (uid != request.auth.uid || incoming().role == existing().role);
+      allow delete: if isValidId(uid) && isSuperAdmin() && uid != request.auth.uid;
     }
 
     // ─── /bans/{uid} (Player Suspension Ledger) ───
@@ -294,55 +302,55 @@ service cloud.firestore {
       allow delete: if isValidId(uid) && isAdmin();
     }
 
-    // ─── /alliances/{allianceId} (Managed Alliances) ───
+    // ─── /alliances/{allianceId} (Managed Alliances — Superadmin Write) ───
     match /alliances/{allianceId} {
       allow get, list: if isSignedIn();
       allow create: if isValidId(allianceId)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidAlliance(incoming(), allianceId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(allianceId)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidAlliance(incoming(), allianceId)
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(allianceId) && isAdmin();
+      allow delete: if isValidId(allianceId) && isSuperAdmin();
 
       match /members/{memberUid} {
         allow get, list: if isSignedIn();
         allow create: if isValidId(allianceId)
           && isValidId(memberUid)
-          && isAdmin()
+          && isSuperAdmin()
           && isValidAllianceMember(incoming(), memberUid)
           && incoming().joinedAt == request.time;
         allow update: if isValidId(allianceId)
           && isValidId(memberUid)
-          && isAdmin()
+          && isSuperAdmin()
           && isValidAllianceMember(incoming(), memberUid)
           && incoming().uid == existing().uid
           && incoming().joinedAt == existing().joinedAt;
-        allow delete: if isValidId(allianceId) && isValidId(memberUid) && isAdmin();
+        allow delete: if isValidId(allianceId) && isValidId(memberUid) && isSuperAdmin();
       }
     }
 
-    // ─── /game_events/{eventId} (Live Events & Scheduled Tasks) ───
+    // ─── /game_events/{eventId} (Live Events & Scheduled Tasks — Superadmin Write) ───
     match /game_events/{eventId} {
       allow get, list: if isSignedIn();
       allow create: if isValidId(eventId)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidGameEvent(incoming(), eventId)
         && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(eventId)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidGameEvent(incoming(), eventId)
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(eventId) && isAdmin();
+      allow delete: if isValidId(eventId) && isSuperAdmin();
     }
 
     // ─── /admin_mail/{mailId} (Global & Targeted Gift Mail) ───
@@ -374,16 +382,24 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
-        && (isOwner(userId) || isAdmin())
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'photoUrl', 'allianceJoined', 'allianceName',
-          'allianceTag', 'accountState', 'kingdomName', 'rulerLevel',
-          'castleLevel', 'totalPower', 'updatedAt'
-        ]);
+        && (
+          (
+            (isOwner(userId) || isSuperAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoUrl', 'allianceJoined', 'allianceName',
+              'allianceTag', 'accountState', 'kingdomName', 'rulerLevel',
+              'castleLevel', 'totalPower', 'updatedAt'
+            ])
+          )
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accountState', 'updatedAt'])
+          )
+        );
       allow delete: if false;
 
       // ─── /users/{userId}/private/{docId} (Strict Owner-Only PII) ───
@@ -409,9 +425,9 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // ─── /users/{userId}/saves/{saveId} (Owner & Admin Kingdom Cloud Save) ───
+      // ─── /users/{userId}/saves/{saveId} (Owner & Superadmin Kingdom Cloud Save) ───
       match /saves/{saveId} {
-        allow get: if isValidId(userId) && isValidId(saveId) && saveId == 'main' && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(saveId) && saveId == 'main' && (isOwner(userId) || isSuperAdmin());
         allow list: if false;
         allow create: if isValidId(userId)
           && isValidId(saveId)
@@ -423,7 +439,7 @@ service cloud.firestore {
         allow update: if isValidId(userId)
           && isValidId(saveId)
           && saveId == 'main'
-          && (isOwner(userId) || isAdmin())
+          && (isOwner(userId) || isSuperAdmin())
           && isValidKingdomSave(incoming(), userId)
           && incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt

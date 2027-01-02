@@ -187,6 +187,7 @@ const INITIAL_SNAP: GameSnapshot = {
     bellCooldownUntil: 0,
     bellBuffUntil: 0,
     rallyBuffUntil: 0,
+    castleShieldUntil: 0,
     lastSummonText: '',
   },
   res: { ...STARTER_RESOURCES },
@@ -231,6 +232,8 @@ const INITIAL_SNAP: GameSnapshot = {
     capturedB: 0,
     capturedA: 0,
     holdsCongress: false,
+    totalHeld: 0,
+    maxAllowed: 5,
     rateBonusPct: 0,
     atkBonusPct: 0,
   },
@@ -1741,7 +1744,7 @@ export default function App() {
     setSnap(INITIAL_SNAP);
     setReady(false);
     setEngineSessionKey((k) => k + 1);
-    showToast('Kingdom reset with 10K resources, 100 Crystals, 100×3 T1 troops & Castle Lv.1!');
+    showToast('Kingdom reset with 50K resources, 100 Crystals, 100×3 T1 troops & Castle Lv.1!');
   }, [closeAllOverlays, showToast, localMode]);
 
   // Mount RealmEngine strictly AFTER Firebase Auth + Cloud Save check resolves OR Device Mode starts
@@ -2038,6 +2041,10 @@ export default function App() {
                   sfx.init();
                   closeAllOverlays();
                   setCastleModalTab('info');
+                }}
+                onClose={() => {
+                  sfx.init();
+                  engineRef.current?.clearSelection();
                 }}
               />
             )}

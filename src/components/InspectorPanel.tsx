@@ -1,11 +1,12 @@
 import { MONSTER_WINDUP } from '../game/monsterCombat';
 import { estimateMiningFinishSec, formatCompactDuration } from '../game/pacing';
 import { useEffect, useState } from 'react';
-import { Bookmark, BookmarkCheck, Box, Crown, Gift, Megaphone, Pickaxe, Shield, Swords, X } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Box, Crown, Gift, Lock, LogOut, Megaphone, Pickaxe, Shield, Swords, X } from 'lucide-react';
 import { BookmarkKind, MapBookmark, isLocationBookmarked } from '../game/bookmarks';
 import { RealmEngine } from '../game/engine';
 import { isProtectedBuildingType } from '../game/kingdomSystems';
 import { BuildingModalId, KingdomPanel } from './KingdomPanel';
+import { formatShieldDuration, isShieldActive } from '../game/worldSearch';
 import {
   GameSnapshot,
   RES_META,
@@ -194,6 +195,7 @@ export function InspectorPanel({
   onOpenModal,
 }: InspectorPanelProps) {
   const [counts, setCounts] = useState<TroopCounts>({ magar: 0, limbu: 0, thakuri: 0 });
+  const [confirmRelease, setConfirmRelease] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const targetKey = sel ? `${sel.kind}:${sel.id}` : '';
 
@@ -204,6 +206,7 @@ export function InspectorPanel({
 
   // Pre-fill available idle troops up to marchLimit when switching targets
   useEffect(() => {
+    setConfirmRelease(false);
     if (sel && (sel.kind === 'monster' || sel.kind === 'resource' || sel.kind === 'world_landmark')) {
       setCounts(buildInitialCounts(snap.availableTroops, snap.marchLimit));
     }
@@ -494,6 +497,16 @@ export function InspectorPanel({
         const tributeReadyAt = (sel.lastTributeAt ?? 0) + 30_000;
         const tributeRemSec = Math.max(0, Math.ceil((tributeReadyAt - now) / 1000));
         const tierColor = sel.colorHex || '#38bdf8';
+        const capStatus = sel.captureStatus ?? engine.getLandmarkCaptureStatus(sel.worldLandmarkId);
+        const heldCount = capStatus.heldCount;
+        const maxCount = capStatus.maxCount;
+        const atCap = heldCount >= maxCount;
+        const shieldUntil = sel.shieldUntil ?? capStatus.shieldUntil ?? 0;
+        const shieldRemMs = Math.max(0, shieldUntil - now);
+        const shieldOn = shieldRemMs > 0;
+        const blockedByShield = !isOwned && shieldOn;
+        const blockedByLink = !isOwned && !shieldOn && capStatus.reason === 'missing_link';
+        const blockedByCap = !isOwned && !shieldOn && capStatus.reason === 'limit_reached';
         return (
           <>
             <div className="flex items-center justify-between gap-2 text-[11px] bg-[#0a101b] border border-white/10 rounded-md px-2.5 py-1.5">
@@ -506,17 +519,96 @@ export function InspectorPanel({
                   {sel.shrineTier === 'congress' ? 'Imperial Seat' : `Tier ${sel.shrineTier} Shrine`}
                 </span>
               </div>
-              <span
-                className="font-mono-num text-[10px] font-semibold shrink-0"
-                style={{ color: isOwned ? '#5eead4' : '#fde68a' }}
-              >
-                {isOwned ? `Held [${sel.ownerTag || 'HML'}]` : sel.ownerTag ? `[${sel.ownerTag}]` : 'Neutral'}
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0 font-mono-num text-[10px]">
+                <span
+                  className={`px-1.5 py-0.5 rounded border font-bold ${
+                    atCap
+                      ? 'bg-rose-950/70 border-rose-400/50 text-rose-200'
+                      : 'bg-emerald-950/50 border-emerald-400/35 text-emerald-200'
+                  }`}
+                >
+                  {heldCount}/{maxCount}
+                </span>
+                <span
+                  className="font-semibold"
+                  style={{ color: isOwned ? '#5eead4' : '#fde68a' }}
+                >
+                  {isOwned ? `Held [${sel.ownerTag || 'HML'}]` : sel.ownerTag ? `[${sel.ownerTag}]` : 'Neutral'}
+                </span>
+              </div>
             </div>
 
             {sel.desc && (
               <p className="text-[11px] text-slate-300 leading-snug">{sel.desc}</p>
             )}
+
+            <div
+              className={`flex items-center justify-between gap-2 text-[10.5px] font-mono-num rounded-md px-2.5 py-1.5 border ${
+                shieldOn
+                  ? 'bg-[#0e1f1c] border-emerald-400/45 text-emerald-200'
+                  : 'bg-[#0b111d] border-white/10 text-slate-400'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 font-semibold">
+                <Shield className={`w-3.5 h-3.5 ${shieldOn ? 'text-emerald-300' : 'text-slate-500'}`} />
+                <span>
+                  {sel.shrineTier === 'congress' ? 'Congress Barrier' : 'Shrine Barrier'}
+                </span>
+              </span>
+              <span className="font-bold" style={shieldOn ? { color: tierColor } : undefined}>
+                {shieldOn ? formatShieldDuration(shieldRemMs) : 'Open'}
+              </span>
+            </div>
+
+            {sel.garrison && (() => {
+              const g = sel.garrison;
+              const gMax = sel.garrisonMax || 100_000;
+              const pct = gMax > 0 ? Math.max(0, Math.min(100, (g.total / gMax) * 100)) : 0;
+              return (
+                <div className="flex flex-col gap-1.5 bg-[#0b111d] border border-white/10 rounded-md p-2">
+                  <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="px-1.5 py-0.5 rounded font-mono-num font-bold text-[9.5px] border"
+                        style={{
+                          color: tierColor,
+                          borderColor: `${tierColor}70`,
+                          background: `${tierColor}18`,
+                        }}
+                      >
+                        {g.tierLabel}
+                      </span>
+                      <span className="text-slate-200 font-semibold truncate">
+                        {isOwned ? 'Your Garrison' : 'Garrison Defenders'}
+                      </span>
+                    </div>
+                    <span className="font-mono-num text-[10px] font-bold text-[#ffe49c] shrink-0">
+                      {g.total.toLocaleString()} / {gMax.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-black/50 overflow-hidden">
+                    <div
+                      className="h-full transition-all duration-150"
+                      style={{ width: `${pct}%`, background: isOwned ? '#22c55e' : tierColor }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 text-center font-mono-num text-[9.5px]">
+                    <div className="rounded bg-[#0a101b] border border-white/5 py-1 px-1">
+                      <div className="text-slate-400">Infantry</div>
+                      <div className="text-amber-200 font-semibold">{g.magar.toLocaleString()}</div>
+                    </div>
+                    <div className="rounded bg-[#0a101b] border border-white/5 py-1 px-1">
+                      <div className="text-slate-400">Archers</div>
+                      <div className="text-emerald-200 font-semibold">{g.limbu.toLocaleString()}</div>
+                    </div>
+                    <div className="rounded bg-[#0a101b] border border-white/5 py-1 px-1">
+                      <div className="text-slate-400">Cavalry</div>
+                      <div className="text-sky-200 font-semibold">{g.thakuri.toLocaleString()}</div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-3 gap-1 text-center bg-[#0b111d] border border-white/10 rounded-md p-1.5 font-mono-num text-[10px]">
               <div>
@@ -543,36 +635,111 @@ export function InspectorPanel({
             </div>
 
             {isOwned ? (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={tributeRemSec > 0}
-                  onClick={() => engine.claimLandmarkTribute(sel.worldLandmarkId!)}
-                  className="flex-1 px-3 py-1.5 rounded-md text-xs font-semibold bg-[#9c7227] hover:bg-[#b58732] disabled:bg-[#2a2317] disabled:text-slate-400 text-white border border-[#e7c275]/60 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap transition-colors"
-                >
-                  <Gift className="w-3.5 h-3.5" />
-                  <span>{tributeRemSec > 0 ? `Tribute (${tributeRemSec}s)` : 'Claim Tribute'}</span>
-                </button>
-                {onShareToChat && sel.tx !== undefined && sel.ty !== undefined && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      onShareToChat(
-                        `We hold ${sel.name} at (${sel.tx}, ${sel.ty})! +${sel.rateBonusPct ?? 0}% Prod, +${sel.atkBonusPct ?? 0}% ATK.`,
-                        { x: sel.tx!, y: sel.ty!, label: sel.name },
-                        'alliance',
-                      )
-                    }
-                    className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[#182234] hover:bg-[#22314a] text-sky-200 border border-sky-400/35 flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
-                    title="Share status in Alliance chat"
-                    aria-label="Share landmark coordinates"
+                    disabled={tributeRemSec > 0}
+                    onClick={() => engine.claimLandmarkTribute(sel.worldLandmarkId!)}
+                    className="flex-1 px-3 py-1.5 rounded-md text-xs font-semibold bg-[#9c7227] hover:bg-[#b58732] disabled:bg-[#2a2317] disabled:text-slate-400 text-white border border-[#e7c275]/60 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap transition-colors"
                   >
-                    <Megaphone className="w-3.5 h-3.5" />
+                    <Gift className="w-3.5 h-3.5" />
+                    <span>{tributeRemSec > 0 ? `Tribute (${tributeRemSec}s)` : 'Claim Tribute'}</span>
                   </button>
+                  {onShareToChat && sel.tx !== undefined && sel.ty !== undefined && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onShareToChat(
+                          `We hold ${sel.name} at (${sel.tx}, ${sel.ty})! +${sel.rateBonusPct ?? 0}% Prod, +${sel.atkBonusPct ?? 0}% ATK.`,
+                          { x: sel.tx!, y: sel.ty!, label: sel.name },
+                          'alliance',
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[#182234] hover:bg-[#22314a] text-sky-200 border border-sky-400/35 flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                      title="Share status in Alliance chat"
+                      aria-label="Share landmark coordinates"
+                    >
+                      <Megaphone className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {!confirmRelease ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRelease(true)}
+                    className="w-full px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-[#24161a] hover:bg-[#351e24] text-rose-200 border border-rose-400/35 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Release Shrine (Free Slot {heldCount}/{maxCount})</span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5 p-1.5 rounded-md bg-rose-950/60 border border-rose-400/50">
+                    <span className="text-[10px] text-rose-100 flex-1 leading-tight">
+                      Release {sel.name}? It becomes Neutral.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        engine.releaseLandmark(sel.worldLandmarkId!);
+                        setConfirmRelease(false);
+                      }}
+                      className="px-2 py-1 rounded text-[10px] font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRelease(false)}
+                      className="px-2 py-1 rounded text-[10px] font-semibold bg-slate-700 hover:bg-slate-600 text-slate-100 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 )}
               </div>
             ) : (
               <>
+                {blockedByShield && (
+                  <div className="rounded-md bg-[#121f1c] border border-emerald-400/45 px-2.5 py-2 text-[10.5px] text-emerald-100 flex items-center gap-1.5">
+                    <Shield className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+                    <span>
+                      Protective barrier active for <strong className="font-mono-num text-white">{formatShieldDuration(shieldRemMs)}</strong>. Attacks blocked until shield expires.
+                    </span>
+                  </div>
+                )}
+
+                {blockedByLink && (
+                  <div className="rounded-md bg-[#131824] border border-slate-500/45 px-2.5 py-2 flex flex-col gap-1.5">
+                    <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-amber-200">
+                      <Lock className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                      <span>Link Locked — Capture Connected Shrine First</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {capStatus.requiredIds.map((reqId, idx) => (
+                        <button
+                          key={reqId}
+                          type="button"
+                          onClick={() => engine.focusWorldLandmark(reqId)}
+                          className="px-2 py-0.5 rounded bg-[#1d2b42] hover:bg-[#273a59] border border-sky-400/40 text-[10px] font-semibold text-sky-200 cursor-pointer transition-colors"
+                        >
+                          Go to {capStatus.requiredNames[idx] || reqId}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {blockedByCap && (
+                  <div className="rounded-md bg-rose-950/60 border border-rose-400/50 px-2.5 py-1.5 text-[10.5px] text-rose-100 flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 shrink-0 text-rose-300" />
+                    <span>
+                      Alliance cap reached ({heldCount}/{maxCount} incl. Congress). Release a held shrine first.
+                    </span>
+                  </div>
+                )}
+
                 <TroopSliders
                   counts={counts}
                   available={snap.availableTroops}
@@ -590,14 +757,14 @@ export function InspectorPanel({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={totalSelected === 0}
+                    disabled={totalSelected === 0 || !capStatus.canCapture}
                     onClick={() => {
                       const sent = engine.dispatchAttackLandmark(sel.worldLandmarkId!, counts);
                       if (sent > 0) engine.clearSelection();
                     }}
                     className="flex-1 px-3 py-1.5 rounded-md text-xs font-semibold text-white border flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap transition-colors disabled:bg-[#1f2937] disabled:text-slate-400 disabled:border-white/10"
                     style={
-                      totalSelected > 0
+                      totalSelected > 0 && capStatus.canCapture
                         ? {
                             background: sel.shrineTier === 'congress' ? '#a16207' : tierColor === '#ef4444' ? '#b91c1c' : tierColor === '#a855f7' ? '#7e22ce' : '#0369a1',
                             borderColor: tierColor,
@@ -605,8 +772,22 @@ export function InspectorPanel({
                         : undefined
                     }
                   >
-                    {sel.shrineTier === 'congress' ? <Crown className="w-3.5 h-3.5" /> : <Swords className="w-3.5 h-3.5" />}
-                    <span>Capture</span>
+                    {!capStatus.canCapture ? (
+                      <Lock className="w-3.5 h-3.5" />
+                    ) : sel.shrineTier === 'congress' ? (
+                      <Crown className="w-3.5 h-3.5" />
+                    ) : (
+                      <Swords className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {blockedByShield
+                        ? `Shielded (${formatShieldDuration(shieldRemMs)})`
+                        : blockedByCap
+                          ? `Cap Full (${heldCount}/${maxCount})`
+                          : blockedByLink
+                            ? 'Link Locked'
+                            : 'Capture'}
+                    </span>
                   </button>
                   {onShareToChat && sel.tx !== undefined && sel.ty !== undefined && (
                     <button
@@ -765,6 +946,43 @@ export function InspectorPanel({
           Next Lv.{(sel.level || 1) + 1}: March {sel.nextMarchLimit} (+50) · Cap {sel.nextGarrisonCap} (+150)
         </p>
       )}
+
+      {/* Royal Castle Protective Barrier Shield */}
+      {sel.kind === 'building' && !sel.isEnemy && sel.buildingType === 'citadel' && (() => {
+        const sUntil = sel.shieldUntil ?? snap.kingdom.castleShieldUntil ?? 0;
+        const sActive = isShieldActive(sUntil, now);
+        const sRem = Math.max(0, sUntil - now);
+        return (
+          <div className="bg-[#0b1918] border border-emerald-400/40 rounded-md p-2 flex flex-col gap-1.5 text-[10px]">
+            <div className="flex items-center justify-between font-mono-num">
+              <span className="flex items-center gap-1.5 font-semibold text-emerald-200">
+                <Shield className="w-3.5 h-3.5 text-emerald-300" />
+                Castle Barrier Shield
+              </span>
+              <span className={`font-bold ${sActive ? 'text-emerald-300' : 'text-slate-400'}`}>
+                {sActive ? formatShieldDuration(sRem) : 'Unshielded'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {[
+                { days: 1, cost: 5 },
+                { days: 14, cost: 25 },
+                { days: 28, cost: 45 },
+              ].map((opt) => (
+                <button
+                  key={opt.days}
+                  type="button"
+                  disabled={snap.res.crystal < opt.cost}
+                  onClick={() => engine.activateCastleShield(opt.days, opt.cost)}
+                  className="px-1.5 py-1 rounded bg-[#14302c] hover:bg-[#1c443e] disabled:bg-[#111722] disabled:text-slate-500 border border-emerald-400/35 disabled:border-white/10 text-[9.5px] font-mono-num font-semibold text-emerald-100 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  +{opt.days}d ({opt.cost}C)
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Active upgrade progress bar on World buildings */}
       {sel.kind === 'building' && !sel.isEnemy && sel.upgradeEndsAt && sel.upgradeDurationSec ? (() => {

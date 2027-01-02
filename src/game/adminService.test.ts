@@ -2,9 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   bundleHasAnyReward,
+  canAccessAdminTab,
+  canManageAdmins,
   formatBanRemaining,
   isBanCurrentlyActive,
+  isValidAdminUid,
   makeSafeDocId,
+  sanitizeAdminLabel,
   sanitizeResourceBundle,
 } from './adminService';
 
@@ -37,4 +41,30 @@ test('ban status and countdown formatter handle permanent, timed, and expired ba
   assert.equal(formatBanRemaining({ permanent: true, expiresAtMs: 0 }, now), 'Permanent Suspension');
   assert.equal(formatBanRemaining({ permanent: false, expiresAtMs: now - 1000 }, now), 'Suspension Expired');
   assert.match(formatBanRemaining({ permanent: false, expiresAtMs: now + 3 * 86400_000 + 3600_000 }, now), /^3d 1h/);
+});
+
+test('admin role permissions isolate moderators from alliances, events, and role management', () => {
+  assert.equal(canManageAdmins('superadmin'), true);
+  assert.equal(canManageAdmins('moderator'), false);
+  assert.equal(canManageAdmins(null), false);
+
+  assert.equal(canAccessAdminTab('moderator', 'players'), true);
+  assert.equal(canAccessAdminTab('moderator', 'mail'), true);
+  assert.equal(canAccessAdminTab('moderator', 'alliances'), false);
+  assert.equal(canAccessAdminTab('moderator', 'events'), false);
+  assert.equal(canAccessAdminTab('moderator', 'admins'), false);
+
+  assert.equal(canAccessAdminTab('superadmin', 'alliances'), true);
+  assert.equal(canAccessAdminTab('superadmin', 'events'), true);
+  assert.equal(canAccessAdminTab('superadmin', 'admins'), true);
+  assert.equal(canAccessAdminTab(null, 'players'), false);
+});
+
+test('admin UID and label validators reject unsafe or empty input', () => {
+  assert.equal(isValidAdminUid('abcDEF_123-xyz'), true);
+  assert.equal(isValidAdminUid(''), false);
+  assert.equal(isValidAdminUid('bad uid/slash'), false);
+  assert.equal(isValidAdminUid('a'.repeat(129)), false);
+  assert.equal(sanitizeAdminLabel('  Lead Mod  '), 'Lead Mod');
+  assert.equal(sanitizeAdminLabel('x'.repeat(100)).length, 64);
 });

@@ -47,6 +47,31 @@ export function MinimapPanel({
       ctx.fillRect(b.x * s - sz / 2, b.z * s - sz / 2, sz, sz);
     }
 
+    // Shrine chain connection lines (C → B → A → Congress)
+    const lmById = new Map(snap.minimapLandmarks.map((l) => [l.id, l]));
+    const links = engine.getWorldLandmarkLinks();
+    ctx.save();
+    for (const lk of links) {
+      const from = lmById.get(lk.fromId);
+      const to = lmById.get(lk.toId);
+      if (!from || !to) continue;
+      const fromOwned = from.owner === 'player';
+      const toOwned = to.owner === 'player';
+      ctx.beginPath();
+      ctx.setLineDash(fromOwned ? [] : [2, 2]);
+      ctx.strokeStyle =
+        fromOwned && toOwned
+          ? 'rgba(34,197,94,0.9)'
+          : fromOwned
+            ? to.colorHex
+            : 'rgba(148,163,184,0.34)';
+      ctx.lineWidth = fromOwned ? 1.15 : 0.6;
+      ctx.moveTo(from.x * s, from.z * s);
+      ctx.lineTo(to.x * s, to.z * s);
+      ctx.stroke();
+    }
+    ctx.restore();
+
     // All 14 C Blue, 6 B Purple, 4 A Red Shrines & central Gold Congress diamond
     for (const lm of snap.minimapLandmarks) {
       const mx = lm.x * s;
@@ -70,6 +95,16 @@ export function MinimapPanel({
         ctx.lineWidth = owned ? 1.1 : 0.6;
         ctx.strokeRect(mx - sz / 2, my - sz / 2, sz, sz);
       }
+      if ((lm.shieldUntil || 0) > Date.now()) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(mx, my, lm.tier === 'congress' ? 7.2 : 4.6, 0, Math.PI * 2);
+        ctx.strokeStyle = owned ? 'rgba(74,222,128,0.9)' : 'rgba(250,204,21,0.75)';
+        ctx.lineWidth = 0.8;
+        ctx.setLineDash([1.6, 1.2]);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // Saved Bookmarks
@@ -91,7 +126,7 @@ export function MinimapPanel({
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.1;
     ctx.strokeRect(snap.camX * s - box / 2, snap.camY * s - box / 2, box, box);
-  }, [snap, bookmarks, collapsed]);
+  }, [engine, snap, bookmarks, collapsed]);
 
   useEffect(() => {
     const up = () => { draggingRef.current = false; };
@@ -154,7 +189,16 @@ export function MinimapPanel({
 
           <div className="flex items-center justify-between text-[8.5px] text-[#f7ebd1] font-mono-num px-0.5">
             <span>{snap.camX},{snap.camY}</span>
-            <span className="text-[#f7d272]">km</span>
+            <span
+              className={
+                snap.shrineBuffs.totalHeld >= snap.shrineBuffs.maxAllowed
+                  ? 'text-rose-300 font-bold'
+                  : 'text-[#f7d272]'
+              }
+              title="Shrines & Congress held / max allowed"
+            >
+              {snap.shrineBuffs.totalHeld}/{snap.shrineBuffs.maxAllowed}
+            </span>
           </div>
         </>
       )}

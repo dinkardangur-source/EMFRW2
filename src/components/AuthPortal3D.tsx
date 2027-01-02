@@ -57,7 +57,7 @@ const HISTORY_ERAS: EraMeta[] = [
     title: 'Rise of the Crystal Towers',
     yearCode: 'build.v2.0',
     summary: 'Level 1 Royal Castle, One-Star Crystal Tower, Arcane Fortress, and Blue Shrine ascend.',
-    codeLine: 'spawnCastle({ level: 1, res: 10000, blueCrystal: 100 });',
+    codeLine: 'spawnCastle({ level: 1, res: 50000, blueCrystal: 100 });',
   },
   {
     id: 2,
@@ -148,7 +148,7 @@ function createCodeRingTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#93c5fd';
   ctx.font = 'bold 24px monospace';
   ctx.fillText(
-    'RES=10000  //  BLUE_CRYSTAL=100  //  CASTLE_LV=1  //  MAGAR_T1=100  //  LIMBU_T1=100  //  THAKURI_T1=100  //',
+    'RES=50000  //  BLUE_CRYSTAL=100  //  CASTLE_LV=1  //  MAGAR_T1=100  //  LIMBU_T1=100  //  THAKURI_T1=100  //',
     16,
     56,
   );
@@ -371,7 +371,7 @@ export function AuthPortal3D({
       },
       {
         title: '// 02 STARTER.ts',
-        lines: ['food:    10000,', 'wood:    10000,', 'stone:   10000,', 'gold:    10000, crystal: 100'],
+        lines: ['food:    50000,', 'wood:    50000,', 'stone:   50000,', 'gold:    50000, crystal: 100'],
         accent: '#f7d272',
         ang: Math.PI * 0.84,
       },
@@ -730,7 +730,7 @@ export function AuthPortal3D({
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span className="rounded-lg bg-[#18100a] border border-[#f7d272]/40 px-2.5 py-1 font-mono-num text-[#fde68a] flex items-center gap-1">
                   <Sparkles className="w-3 h-3 text-[#facc15]" />
-                  10K All Resources
+                  50K All Resources
                 </span>
                 <span className="rounded-lg bg-[#0d1c2e] border border-[#38bdf8]/45 px-2.5 py-1 font-mono-num text-[#9ee8ff] flex items-center gap-1">
                   <Gem className="w-3 h-3 text-[#38bdf8]" />

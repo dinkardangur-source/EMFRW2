@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Crown, Globe, Home, MapPin, Sparkles, X } from 'lucide-react';
+import { Crown, Globe, Home, Lock, MapPin, Shield, Sparkles, X } from 'lucide-react';
 import { sfx } from '../game/audio';
 import { MapBookmark } from '../game/bookmarks';
 import { RealmEngine } from '../game/engine';
@@ -13,7 +13,14 @@ import {
   WORLD_TILE_KM,
   getCompassInfo,
 } from '../game/types';
-import { ShrineTier, TIER_COUNTS } from '../game/worldSearch';
+import {
+  MAX_ALLIANCE_SHRINES,
+  ShrineTier,
+  TIER_COUNTS,
+  formatShieldDuration,
+  formatTroopCompact,
+  isShieldActive,
+} from '../game/worldSearch';
 
 interface WorldAtlasPanelProps {
   snap: GameSnapshot;
@@ -25,12 +32,31 @@ interface WorldAtlasPanelProps {
 export function WorldAtlasPanel({ snap, engine, bookmarks, onClose }: WorldAtlasPanelProps) {
   const [tierFilter, setTierFilter] = useState<'all' | ShrineTier>('all');
   const defs = useMemo(() => engine.getWorldLandmarkDefs(), [engine]);
+  const links = useMemo(() => engine.getWorldLandmarkLinks(), [engine]);
+  const defsById = useMemo(() => new Map(defs.map((d) => [d.id, d])), [defs]);
 
   const ownerMap = useMemo(() => {
     const map: Record<string, 'neutral' | 'player' | 'enemy'> = {};
     for (const lm of snap.minimapLandmarks) map[lm.id] = lm.owner;
     return map;
   }, [snap.minimapLandmarks]);
+
+  const shieldMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const lm of snap.minimapLandmarks) map[lm.id] = lm.shieldUntil || 0;
+    return map;
+  }, [snap.minimapLandmarks]);
+
+  const garrisonMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const lm of snap.minimapLandmarks) map[lm.id] = lm.garrisonTotal ?? 100_000;
+    return map;
+  }, [snap.minimapLandmarks]);
+  const now = Date.now();
+
+  const totalHeld = snap.shrineBuffs.totalHeld;
+  const maxAllowed = snap.shrineBuffs.maxAllowed || MAX_ALLIANCE_SHRINES;
+  const atCap = totalHeld >= maxAllowed;
 
   const ownCitadelPos = useMemo(() => {
     const c = snap.minimapBuildings.find((b) => b.isCastle && !b.isEnemy);
@@ -74,10 +100,21 @@ export function WorldAtlasPanel({ snap, engine, bookmarks, onClose }: WorldAtlas
                 World Atlas — Shrines & Imperial Congress
               </h2>
               <p className="text-[10.5px] text-slate-400 truncate">
-                2048 km × 2048 km Realm · Congress at Center ({WORLD_CENTER_X}, {WORLD_CENTER_Y}) · All Shrines 250+ km apart
+                2048 km Realm · Connect C → B → A → Congress · Max {maxAllowed} shrines per alliance
               </p>
             </div>
           </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`px-2 py-0.5 rounded border text-[10.5px] font-mono-num font-bold whitespace-nowrap ${
+                atCap
+                  ? 'bg-rose-950/70 border-rose-400/60 text-rose-200'
+                  : 'bg-[#1a281f] border-emerald-400/50 text-emerald-200'
+              }`}
+              title="Shrines & Congress currently held by your alliance"
+            >
+              Held {totalHeld} / {maxAllowed}
+            </span>
           <button
             type="button"
             onClick={onClose}
@@ -86,6 +123,7 @@ export function WorldAtlasPanel({ snap, engine, bookmarks, onClose }: WorldAtlas
           >
             <X className="w-4 h-4" />
           </button>
+          </div>
         </div>
 
         {/* Body: Schematic Map + Directory */}
@@ -142,6 +180,60 @@ export function WorldAtlasPanel({ snap, engine, bookmarks, onClose }: WorldAtlas
                   strokeWidth="0.45"
                   strokeDasharray="1.6 1.2"
                 />
+                {/* Nearest-neighbor C → B → A → Congress capture chain lines */}
+                {links.map((lk) => {
+                  const from = defsById.get(lk.fromId);
+                  const to = defsById.get(lk.toId);
+                  if (!from || !to) return null;
+                  const fromOwned = ownerMap[from.id] === 'player';
+                  const toOwned = ownerMap[to.id] === 'player';
+                  const x1 = (from.tx / WORLD_SIZE) * 100;
+                  const y1 = (from.ty / WORLD_SIZE) * 100;
+                  const x2 = (to.tx / WORLD_SIZE) * 100;
+                  const y2 = (to.ty / WORLD_SIZE) * 100;
+                  const stroke =
+                    fromOwned && toOwned
+                      ? '#22c55e'
+                      : fromOwned
+                        ? to.colorHex
+                        : 'rgba(148,163,184,0.38)';
+                  const width = fromOwned ? 0.85 : 0.4;
+                  const dash = fromOwned ? undefined : '1.2 1.1';
+                  return (
+                    <line
+                      key={`${lk.fromId}->${lk.toId}`}
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke={stroke}
+                      strokeWidth={width}
+                      strokeDasharray={dash}
+                      strokeLinecap="round"
+                      opacity={fromOwned ? 0.95 : 0.72}
+                    />
+                  );
+                })}
+                {/* Shield barrier halos around protected shrines & Congress */}
+                {defs.map((d) => {
+                  const sUntil = shieldMap[d.id] || 0;
+                  if (!isShieldActive(sUntil, now)) return null;
+                  const cx = (d.tx / WORLD_SIZE) * 100;
+                  const cy = (d.ty / WORLD_SIZE) * 100;
+                  const r = d.tier === 'congress' ? 3.2 : d.tier === 'A' ? 2.1 : d.tier === 'B' ? 1.85 : 1.65;
+                  return (
+                    <circle
+                      key={`sh_${d.id}`}
+                      cx={cx}
+                      cy={cy}
+                      r={r}
+                      fill={ownerMap[d.id] === 'player' ? 'rgba(34,197,94,0.16)' : 'rgba(250,204,21,0.1)'}
+                      stroke={ownerMap[d.id] === 'player' ? '#4ade80' : d.colorHex}
+                      strokeWidth="0.45"
+                      strokeDasharray="0.9 0.55"
+                    />
+                  );
+                })}
               </svg>
 
               {/* Ring distance labels — positioned cleanly above each dashed ring, clear of Congress, Citadel & northern shrines */}
@@ -253,6 +345,14 @@ export function WorldAtlasPanel({ snap, engine, bookmarks, onClose }: WorldAtlas
                 <span className="w-2.5 h-2.5 rounded-sm bg-[#38bdf8] inline-block" />
                 <span>C Shrine ({TIER_COUNTS.C} · Blue)</span>
               </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-4 h-0.5 bg-[#22c55e] inline-block rounded" />
+                <span>Active Linked Route</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-4 border-t border-dashed border-slate-400 inline-block" />
+                <span>Locked Chain Link</span>
+              </div>
             </div>
           </div>
 
@@ -289,8 +389,24 @@ export function WorldAtlasPanel({ snap, engine, bookmarks, onClose }: WorldAtlas
             <div className="flex-1 overflow-y-auto p-2.5 flex flex-col gap-1.5">
               {filteredDefs.map((d) => {
                 const owner = ownerMap[d.id] || 'neutral';
+                const sUntil = shieldMap[d.id] || 0;
+                const shieldOn = isShieldActive(sUntil, now);
+                const shieldLabel = shieldOn ? formatShieldDuration(sUntil - now) : '';
+                const capStatus = engine.getLandmarkCaptureStatus(d.id);
                 const compFromHome = getCompassInfo(d.tx - WORLD_CENTER_X, d.ty - WORLD_CENTER_Y, WORLD_TILE_KM);
                 const compFromCam = getCompassInfo(d.tx - snap.camX, d.ty - snap.camY, WORLD_TILE_KM);
+                const isLocked = owner !== 'player' && !shieldOn && capStatus.reason === 'missing_link';
+                const isCapFull = owner !== 'player' && !shieldOn && capStatus.reason === 'limit_reached';
+                const statusBadge =
+                  owner === 'player'
+                    ? { label: 'Held [HML]', cls: 'text-emerald-300' }
+                    : shieldOn
+                      ? { label: `Shield ${shieldLabel}`, cls: 'text-amber-300' }
+                      : isCapFull
+                        ? { label: `Cap ${totalHeld}/${maxAllowed}`, cls: 'text-rose-300' }
+                        : isLocked
+                          ? { label: 'Locked', cls: 'text-slate-400' }
+                          : { label: 'Open', cls: 'text-sky-300' };
                 return (
                   <button
                     key={d.id}
@@ -301,15 +417,31 @@ export function WorldAtlasPanel({ snap, engine, bookmarks, onClose }: WorldAtlas
                     <div className="flex items-center gap-2 min-w-0">
                       {d.tier === 'congress' ? (
                         <Crown className="w-4 h-4 shrink-0 text-[#facc15]" />
+                      ) : shieldOn ? (
+                        <Shield className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+                      ) : isLocked ? (
+                        <Lock className="w-3.5 h-3.5 shrink-0 text-slate-400" />
                       ) : (
                         <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: d.colorHex }} />
                       )}
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-[#f3efe6] truncate">
-                          {d.name}
+                        <div className="text-xs font-semibold text-[#f3efe6] truncate flex items-center gap-1.5">
+                          <span className="truncate">{d.name}</span>
+                          <span className={`text-[9.5px] font-mono-num font-bold shrink-0 ${statusBadge.cls}`}>
+                            {statusBadge.label}
+                          </span>
                         </div>
                         <div className="text-[10px] text-slate-400 font-mono-num truncate">
-                          {owner === 'player' ? 'Held [HML]' : owner === 'enemy' ? 'Enemy' : 'Neutral'} · {d.tier === 'congress' ? 'Center 0 km' : `${compFromHome.km.toFixed(0)} km from Center`} · +{d.rateBonusPct}% Prod
+                          <span className="font-bold" style={{ color: d.colorHex }}>
+                            {d.tierLabel} {formatTroopCompact(garrisonMap[d.id] ?? d.garrisonTotal)}
+                          </span>{' '}
+                          ·{' '}
+                          {owner === 'player' && shieldOn
+                            ? `Shield ${shieldLabel}`
+                            : isLocked && capStatus.requiredNames.length > 0
+                              ? `Need ${capStatus.requiredNames[0]}${capStatus.requiredNames.length > 1 ? ` +${capStatus.requiredNames.length - 1}` : ''}`
+                              : `${owner === 'enemy' ? 'Enemy' : owner === 'player' ? 'Yours' : 'Neutral'} · ${d.tier === 'congress' ? 'Center 0 km' : `${compFromHome.km.toFixed(0)} km`}`}{' '}
+                          · +{d.rateBonusPct}% Prod
                         </div>
                       </div>
                     </div>

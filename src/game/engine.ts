@@ -8,7 +8,12 @@ import { ThakuriAnimState, ThakuriRigRefs, updateThakuriRigPose } from './thakur
 import { createSafeWebGLRenderer, disposeSafeWebGLRenderer } from './webglSupport';
 import { KingdomScene } from './kingdom';
 import { getCastleSkinDef, getSkinEffectiveBuffs, readCastleSkinState } from './castleSkins';
-import { applyCastleSkinToGroup, updateCastleAuraGroup } from './castleSkinVisual';
+import {
+  applyCastleSkinToGroup,
+  ensureBarrierDome,
+  updateBarrierDome,
+  updateCastleAuraGroup,
+} from './castleSkinVisual';
 import {
   canResolveMonsterStrike,
   getMonsterMeleeReach,
@@ -110,15 +115,29 @@ import {
   writeSavedGame,
 } from './types';
 import {
+  CASTLE_STARTER_SHIELD_DAYS,
+  CONGRESS_SHIELD_DAYS,
+  DAY_MS,
+  LandmarkCaptureStatus,
+  LandmarkLink,
+  MAX_ALLIANCE_SHRINES,
   PLAYER_ALLIANCE_TAG,
+  SHRINE_SHIELD_DAYS,
   SearchCategory,
   SearchResultItem,
   WorldLandmarkDef,
   WorldLandmarkState,
+  buildLandmarkLinks,
+  computeGarrisonByHp,
   computeLandmarkBuffs,
+  createFullLandmarkGarrison,
   createInitialLandmarkStates,
   filterLandmarkSearch,
+  formatShieldDuration,
   generateWorldLandmarks,
+  getLandmarkCaptureStatus,
+  getLandmarkShieldDurationMs,
+  isShieldActive,
   sortSearchResults,
 } from './worldSearch';
 import {
@@ -437,13 +456,21 @@ export class RealmEngine {
     | null = null;
   private selectedArea: { tx: number; ty: number; name: string } | null = null;
   private worldLandmarkDefs: WorldLandmarkDef[] = [];
+  private worldLandmarkLinks: LandmarkLink[] = [];
   private worldLandmarkStates: Record<string, WorldLandmarkState> = {};
   private worldLandmarkMeshes = new Map<string, THREE.Group>();
-  private kingdomPlots: KingdomPlotState[] = KINGDOM_PLOT_SLOTS.map((s) => ({
-    slotId: s.slotId,
-    buildingType: null,
-    level: 0,
-  }));
+  private static readonly STARTER_KINGDOM_PLOTS: ReadonlyArray<{
+    slotId: number;
+    buildingType: KingdomPlotBuildingType;
+  }> = [
+    { slotId: 1, buildingType: 'crystal_tower' },
+    { slotId: 2, buildingType: 'arcane_tower' },
+    { slotId: 3, buildingType: 'barracks' },
+    { slotId: 4, buildingType: 'house' },
+    { slotId: 5, buildingType: 'farm' },
+    { slotId: 6, buildingType: 'lumber' },
+  ];
+  private kingdomPlots: KingdomPlotState[] = RealmEngine.buildStarterKingdomPlots();
   private research: ResearchLevels = { infantry: 0, archer: 0, cavalry: 0, harvest: 0 };
   private wounded: TroopCounts = { magar: 0, limbu: 0, thakuri: 0 };
   private fallenCount = 0;
@@ -453,6 +480,7 @@ export class RealmEngine {
   private bellCooldownUntil = 0;
   private bellBuffUntil = 0;
   private rallyBuffUntil = 0;
+  private castleShieldUntil = Date.now() + CASTLE_STARTER_SHIELD_DAYS * DAY_MS;
   private lastSummonText = '';
   private trainingQueue: TrainingJob[] = [];
   private upgradeJobs: UpgradeJob[] = [];
@@ -546,6 +574,7 @@ export class RealmEngine {
   private stumpBarkMat = new THREE.MeshStandardMaterial({ color: 0x5b422d, roughness: 0.96 });
   private stumpTopMat = new THREE.MeshStandardMaterial({ color: 0xc8a36c, roughness: 0.88 });
   private landmarkHitLabels=new Map<string,{el:HTMLDivElement;remaining:number}>();
+  private landmarkShieldLabels = new Map<string, HTMLDivElement>();
 
 
   private lastChunkCX = -999;
@@ -882,6 +911,49 @@ export class RealmEngine {
     if (s.savedAt) this.lastSavedAt = s.savedAt;
   }
 
+  private static buildStarterKingdomPlots(): KingdomPlotState[] {
+    const starterBySlot = new Map<number, KingdomPlotBuildingType>(
+      RealmEngine.STARTER_KINGDOM_PLOTS.map((p) => [p.slotId, p.buildingType]),
+    );
+    return KINGDOM_PLOT_SLOTS.map((slot) => {
+      const buildingType = starterBySlot.get(slot.slotId) ?? null;
+      return {
+        slotId: slot.slotId,
+        buildingType,
+        level: buildingType ? 1 : 0,
+      };
+    });
+  }
+
+  private getKingdomTowerStats(): { defPct: number; powerBonus: number; plotPower: number } {
+    let defPct = 0;
+    let powerBonus = 0;
+    let plotPower = 0;
+    for (const plot of this.kingdomPlots) {
+      if (!plot.buildingType) continue;
+      const lv = Math.max(1, plot.level || 1);
+      plotPower += 95 * lv;
+      if (plot.buildingType === 'crystal_tower') {
+        defPct += 9 * lv;
+        powerBonus += 120 * lv;
+      } else if (plot.buildingType === 'arcane_tower') {
+        defPct += 14 * lv;
+        powerBonus += 180 * lv;
+      }
+    }
+    return { defPct, powerBonus, plotPower };
+  }
+
+  private syncTroopDefense(): void {
+    const skinBuffs = getSkinEffectiveBuffs(this.castleSkinId, this.castleEnchantLv);
+    const towerStats = this.getKingdomTowerStats();
+    const defMult = 1 + (skinBuffs.defPct + towerStats.defPct) / 100;
+    for (const t of this.troops) {
+      const info = TROOP_TYPES[t.type];
+      t.defense = Math.round(info.defense * defMult);
+    }
+  }
+
   private restoreEntitiesFromSave(s: SavePayload): void {
     // Support legacy building names ('castle' -> 'citadel', 'wizard' -> 'arcane_tower')
     const remapBuilding = (raw: string): BuildingType | null => {
@@ -890,10 +962,32 @@ export class RealmEngine {
       if (raw === 'wizard') return 'arcane_tower';
       return null;
     };
+    const relocatablePlotTypes = new Set<KingdomPlotBuildingType>([
+      'crystal_tower',
+      'arcane_tower',
+      'barracks',
+      'house',
+      'farm',
+      'lumber',
+    ]);
+    const migratedPlotLevels = new Map<KingdomPlotBuildingType, number>();
+    let hadOutsidePlayerBuildings = false;
 
     for (const sb of s.buildings) {
       const bt = remapBuilding(sb.type);
       if (!bt) continue;
+      // Keep only the player's Royal Castle outside on the World Map mainland.
+      // Relocate crystal/arcane towers, barracks, house, farm, and lumber inside the Kingdom,
+      // and completely strip blue_shrine from existing saves.
+      if (!sb.isEnemy && bt !== 'citadel') {
+        hadOutsidePlayerBuildings = true;
+        if (relocatablePlotTypes.has(bt as KingdomPlotBuildingType)) {
+          const pType = bt as KingdomPlotBuildingType;
+          const prevLv = migratedPlotLevels.get(pType) || 0;
+          migratedPlotLevels.set(pType, Math.max(prevLv, Math.max(1, sb.level || 1)));
+        }
+        continue;
+      }
       const b = this.placeBuilding(bt, sb.tx, sb.ty, true, !!sb.isEnemy, false);
       if (b) {
         b.level = sb.level || 1;
@@ -927,12 +1021,16 @@ export class RealmEngine {
 
     if (s.kingdom) {
       const k = s.kingdom;
+      const validPlotTypes = new Set<string>(KINGDOM_PLOT_BUILDINGS.map((b) => b.type));
       this.kingdomPlots = KINGDOM_PLOT_SLOTS.map((slot) => {
         const savedPlot = Array.isArray(k.plots) ? k.plots.find((p) => p.slotId === slot.slotId) : undefined;
+        const bt = savedPlot?.buildingType && validPlotTypes.has(savedPlot.buildingType)
+          ? savedPlot.buildingType
+          : null;
         return {
           slotId: slot.slotId,
-          buildingType: savedPlot?.buildingType ?? null,
-          level: savedPlot?.buildingType ? Math.max(1, savedPlot.level || 1) : 0,
+          buildingType: bt,
+          level: bt ? Math.max(1, savedPlot?.level || 1) : 0,
         };
       });
       this.research = {
@@ -952,21 +1050,41 @@ export class RealmEngine {
       this.bellCooldownUntil = typeof k.bellCooldownUntil === 'number' ? k.bellCooldownUntil : 0;
       this.bellBuffUntil = typeof k.bellBuffUntil === 'number' ? k.bellBuffUntil : 0;
       this.rallyBuffUntil = typeof k.rallyBuffUntil === 'number' ? k.rallyBuffUntil : 0;
+      this.castleShieldUntil =
+        typeof k.castleShieldUntil === 'number'
+          ? k.castleShieldUntil
+          : Date.now() + CASTLE_STARTER_SHIELD_DAYS * DAY_MS;
     } else {
       this.resetKingdomDefaults();
     }
+
+    if (hadOutsidePlayerBuildings) {
+      for (const starter of RealmEngine.STARTER_KINGDOM_PLOTS) {
+        const migratedLv = migratedPlotLevels.get(starter.buildingType);
+        if (!migratedLv) continue;
+        const existing = this.kingdomPlots.find((p) => p.buildingType === starter.buildingType);
+        if (existing) {
+          existing.level = Math.max(existing.level, migratedLv);
+          continue;
+        }
+        const preferred = this.kingdomPlots.find((p) => p.slotId === starter.slotId && !p.buildingType);
+        const target = preferred ?? this.kingdomPlots.find((p) => !p.buildingType);
+        if (target) {
+          target.buildingType = starter.buildingType;
+          target.level = migratedLv;
+        }
+      }
+    }
+
     this.trainingQueue = Array.isArray(s.trainingQueue) ? s.trainingQueue.map((j) => ({ ...j })) : [];
     this.upgradeJobs = Array.isArray(s.upgradeJobs) ? s.upgradeJobs.map((j) => ({ ...j })) : [];
     this.processTimedJobs();
     this.recalcRates();
+    this.syncTroopDefense();
   }
 
   private resetKingdomDefaults(): void {
-    this.kingdomPlots = KINGDOM_PLOT_SLOTS.map((s) => ({
-      slotId: s.slotId,
-      buildingType: null,
-      level: 0,
-    }));
+    this.kingdomPlots = RealmEngine.buildStarterKingdomPlots();
     this.research = { infantry: 0, archer: 0, cavalry: 0, harvest: 0 };
     this.wounded = { magar: 0, limbu: 0, thakuri: 0 };
     this.nextFreeSummonAt = 0;
@@ -975,6 +1093,7 @@ export class RealmEngine {
     this.bellCooldownUntil = 0;
     this.bellBuffUntil = 0;
     this.rallyBuffUntil = 0;
+    this.castleShieldUntil = Date.now() + CASTLE_STARTER_SHIELD_DAYS * DAY_MS;
     this.lastSummonText = '';
     this.trainingQueue = [];
     this.upgradeJobs = [];
@@ -1099,15 +1218,9 @@ export class RealmEngine {
   }
 
   private setupNewKingdom(): void {
-    // Starter Nepalese-inspired Valley Citadel at (1024, 1024)
-    this.placeBuilding('citadel',       HOME_X,     HOME_Y,     true, false, false);
-    this.placeBuilding('blue_shrine',   HOME_X - 4, HOME_Y + 3, true, false, false);
-    this.placeBuilding('crystal_tower', HOME_X + 4, HOME_Y - 3, true, false, false);
-    this.placeBuilding('arcane_tower',  HOME_X - 4, HOME_Y - 3, true, false, false);
-    this.placeBuilding('farm',          HOME_X + 4, HOME_Y + 2, true, false, false);
-    this.placeBuilding('lumber',        HOME_X - 6, HOME_Y + 1, true, false, false);
-    this.placeBuilding('barracks',      HOME_X - 2, HOME_Y + 5, true, false, false);
-    this.placeBuilding('house',         HOME_X + 2, HOME_Y + 5, true, false, false);
+    // Only the Royal Castle stands outside on the World Map mainland;
+    // crystal/arcane towers, barracks, cottage, farm, and lumber live inside the Kingdom.
+    this.placeBuilding('citadel', HOME_X, HOME_Y, true, false, false);
 
     // 100 of each Lv.1 T1 troop class start ready inside the Level 1 castle garrison (300 total)
     this.garrison = { ...STARTER_GARRISON };
@@ -1402,6 +1515,7 @@ export class RealmEngine {
     this.buildings.push(b);
     if (!b.isEnemy && b.type === 'citadel') {
       applyCastleSkinToGroup(b.mesh, getCastleSkinDef(this.castleSkinId), this.castleEnchantLv, 2.35, 4.9);
+      ensureBarrierDome(b.mesh, 3.15, 0x34d399, 1.35);
     }
     for (let dz = -half; dz <= half; dz++) {
       for (let dx = -half; dx <= half; dx++) {
@@ -1771,7 +1885,8 @@ export class RealmEngine {
         : type === 'limbu'
           ? 1 + this.research.archer * 0.15
           : 1) * shrineAtkMult;
-    const defMult = 1 + skinBuffs.defPct / 100;
+    const towerStats = this.getKingdomTowerStats();
+    const defMult = 1 + (skinBuffs.defPct + towerStats.defPct) / 100;
     const marchMult = 1 + skinBuffs.marchPct / 100;
     const gatherBonus = (1 + this.research.harvest * 0.15) * (1 + skinBuffs.gatherPct / 100);
 
@@ -3342,6 +3457,7 @@ export class RealmEngine {
             if (this.getTotalLivingTroops() < cap) this.garrison.magar++;
           }
           this.recalcRates();
+          this.syncTroopDefense();
           this.kingdomScene?.syncState(this.getTotalCitadelLevels(), this.kingdomPlots);
           sfx.build();
           const sp = kingdomLocalToWorld(slotDef.x, slotDef.z);
@@ -3694,6 +3810,7 @@ export class RealmEngine {
       if (this.getTotalLivingTroops() < cap) this.garrison.magar++;
     }
     this.recalcRates();
+    this.syncTroopDefense();
     this.kingdomScene?.syncState(this.getTotalCitadelLevels(), this.kingdomPlots);
     sfx.build();
     const sp = kingdomLocalToWorld(slotDef.x, slotDef.z);
@@ -3747,6 +3864,7 @@ export class RealmEngine {
     plot.buildingType = null;
     plot.level = 0;
     this.recalcRates();
+    this.syncTroopDefense();
     this.kingdomScene?.syncState(this.getTotalCitadelLevels(), this.kingdomPlots);
     sfx.hit();
     const sp = kingdomLocalToWorld(slotDef.x, slotDef.z);
@@ -3974,22 +4092,50 @@ export class RealmEngine {
     this.landmarkGroup.clear();
     this.worldLandmarkMeshes.clear();
     this.worldLandmarkDefs = generateWorldLandmarks(this.terrainData);
+    this.worldLandmarkLinks = buildLandmarkLinks(this.worldLandmarkDefs);
     this.worldLandmarkStates = createInitialLandmarkStates(this.worldLandmarkDefs);
+    let migratedShields = false;
     if (saved) {
+      const now = Date.now();
       for (const d of this.worldLandmarkDefs) {
         const s = saved[d.id];
         if (s) {
+          let shieldUntil: number;
+          if (s.shieldUntil === -1) {
+            shieldUntil = -1;
+          } else if (typeof s.shieldUntil === 'number' && s.shieldUntil > 0) {
+            shieldUntil = s.shieldUntil;
+          } else {
+            // Migrate legacy saves so neutral shrines & Congress also start with 14d / 28d barriers.
+            shieldUntil = now + getLandmarkShieldDurationMs(d.tier);
+            migratedShields = true;
+          }
+          const hp = Math.max(0, Math.min(d.guardianHp, s.hp ?? d.guardianHp));
+          const garrison =
+            s.garrison &&
+            typeof s.garrison.total === 'number' &&
+            typeof s.garrison.magar === 'number' &&
+            s.garrison.tier === d.troopTier
+              ? { ...s.garrison }
+              : computeGarrisonByHp(d.tier, hp, d.guardianHp);
+          if (!s.garrison || s.garrison.tier !== d.troopTier) {
+            migratedShields = true;
+          }
           this.worldLandmarkStates[d.id] = {
             id: d.id,
             owner: s.owner,
             ownerTag: s.ownerTag || '',
-            hp: Math.max(0, Math.min(d.guardianHp, s.hp ?? d.guardianHp)),
+            hp,
             maxHp: d.guardianHp,
             lastTributeAt: s.lastTributeAt || 0,
-            shieldUntil: 0,
+            shieldUntil,
+            garrison,
           };
         }
       }
+    }
+    if (migratedShields) {
+      this.scheduleSave();
     }
     for (const d of this.worldLandmarkDefs) {
       const mesh = this.models.createWorldLandmarkMesh(d.tier);
@@ -4017,6 +4163,27 @@ export class RealmEngine {
         ownerRingMat.opacity = 0.0;
       }
     }
+    const guardEntries = mesh.userData.guardEntries as
+      | Array<{ obj: THREE.Object3D; threshold: number; baseY: number; phase: number }>
+      | undefined;
+    if (guardEntries) {
+      const ratio = st.maxHp > 0 ? Math.max(0, Math.min(1, st.hp / st.maxHp)) : 0;
+      for (const ge of guardEntries) {
+        ge.obj.visible = ratio > ge.threshold;
+      }
+    }
+    const guardAccentMat = mesh.userData.guardAccentMat as THREE.MeshStandardMaterial | undefined;
+    if (guardAccentMat) {
+      const baseColor = (mesh.userData.guardBaseColor as number) ?? 0x38bdf8;
+      const baseBeam = (mesh.userData.guardBaseBeam as number) ?? 0x0ea5e9;
+      if (st.owner === 'player') {
+        guardAccentMat.color.setHex(0x22c55e);
+        guardAccentMat.emissive.setHex(0x16a34a);
+      } else {
+        guardAccentMat.color.setHex(baseColor);
+        guardAccentMat.emissive.setHex(baseBeam);
+      }
+    }
   }
 
   getWorldLandmarkDefs(): WorldLandmarkDef[] {
@@ -4036,12 +4203,93 @@ export class RealmEngine {
     this.emitSnapshot();
   }
 
+  getWorldLandmarkLinks(): LandmarkLink[] {
+    return this.worldLandmarkLinks;
+  }
+
+  getLandmarkCaptureStatus(landmarkId: string): LandmarkCaptureStatus {
+    return getLandmarkCaptureStatus(
+      landmarkId,
+      this.worldLandmarkDefs,
+      this.worldLandmarkStates,
+      this.worldLandmarkLinks,
+      PLAYER_ALLIANCE_TAG,
+    );
+  }
+
+  private describeCaptureBlock(def: WorldLandmarkDef, status: LandmarkCaptureStatus): string {
+    if (status.reason === 'shielded') {
+      const rem = formatShieldDuration(status.shieldRemainingMs || 0);
+      return `${def.name} is protected by a barrier shield (${rem} left).`;
+    }
+    if (status.reason === 'limit_reached') {
+      return `Alliance limit reached (${status.heldCount}/${status.maxCount} incl. Congress). Release a shrine first.`;
+    }
+    if (status.reason === 'missing_link') {
+      const req = status.requiredNames.length > 0 ? status.requiredNames.join(' or ') : 'a connected lower-tier shrine';
+      return `${def.name} is locked! Capture connected ${req} first.`;
+    }
+    return `You already control ${def.name}.`;
+  }
+
+  activateCastleShield(days: number, crystalCost: number): boolean {
+    const d = Math.max(1, Math.min(CONGRESS_SHIELD_DAYS, Math.floor(days)));
+    const cost = Math.max(0, Math.floor(crystalCost));
+    if (this.res.crystal < cost) {
+      sfx.error();
+      this.cb.onToast(`Need ${cost} Crystals for a ${d}-day Castle Shield.`);
+      return false;
+    }
+    this.res.crystal -= cost;
+    const base = Math.max(Date.now(), this.castleShieldUntil);
+    this.castleShieldUntil = base + d * DAY_MS;
+    sfx.build();
+    const label = formatShieldDuration(this.castleShieldUntil - Date.now());
+    this.cb.onToast(`Royal Castle Barrier Shield active (${label} left).`);
+    this.scheduleSave();
+    this.emitSnapshot();
+    return true;
+  }
+
+  releaseLandmark(landmarkId: string): boolean {
+    const def = this.worldLandmarkDefs.find((l) => l.id === landmarkId);
+    const st = this.worldLandmarkStates[landmarkId];
+    if (!def || !st || st.owner !== 'player') {
+      sfx.error();
+      this.cb.onToast('You do not currently hold this shrine.');
+      return false;
+    }
+    st.owner = 'neutral';
+    st.ownerTag = '';
+    st.hp = def.guardianHp;
+    st.maxHp = def.guardianHp;
+    st.lastTributeAt = 0;
+    st.shieldUntil = -1;
+    st.garrison = createFullLandmarkGarrison(def.tier);
+    this.syncLandmarkVisual(def.id);
+    this.recalcRates();
+    const heldAfter = computeLandmarkBuffs(this.worldLandmarkDefs, this.worldLandmarkStates).totalHeld;
+    sfx.hit();
+    this.addFloatText(def.tx + 0.5, 2.8, def.ty + 0.5, 'RELEASED', '#cbd5e1');
+    this.cb.onToast(`Released ${def.name}. Alliance shrines: ${heldAfter}/${MAX_ALLIANCE_SHRINES}.`);
+    this.cb.onWorldEvent?.(
+      `[${PLAYER_ALLIANCE_TAG}] released ${def.name} (${def.tx}, ${def.ty}). Territory: ${heldAfter}/${MAX_ALLIANCE_SHRINES}.`,
+      { x: def.tx, y: def.ty, label: def.name },
+      'alliance',
+    );
+    this.scheduleSave();
+    this.emitSnapshot();
+    return true;
+  }
+
   dispatchAttackLandmark(landmarkId: string, counts: TroopCounts): number {
     const def = this.worldLandmarkDefs.find((l) => l.id === landmarkId);
     const st = this.worldLandmarkStates[landmarkId];
     if (!def || !st) return 0;
-    if (st.owner === 'player') {
-      this.cb.onToast(`You already control ${def.name}.`);
+    const status = this.getLandmarkCaptureStatus(landmarkId);
+    if (!status.canCapture) {
+      sfx.error();
+      this.cb.onToast(this.describeCaptureBlock(def, status));
       return 0;
     }
     const list = this.reserveFromGarrison(counts);
@@ -4099,6 +4347,8 @@ export class RealmEngine {
     if (!def || !st || st.owner === 'player') return;
     const dmg=calculateDamage(rawAtk,def.guardianDef,1.0,4);
     const applied=Math.min(st.hp,dmg);st.hp=Math.max(0,st.hp-dmg);
+    st.garrison = computeGarrisonByHp(def.tier, st.hp, st.maxHp);
+    this.syncLandmarkVisual(def.id);
     const key='landmark:'+landmarkId;
     const old=this.floatTexts.find(f=>f.damageId===key&&f.age<.34);
     if(old){old.damageTotal=(old.damageTotal??0)+applied;old.el.textContent=`-${old.damageTotal}`;}
@@ -4114,23 +4364,37 @@ export class RealmEngine {
     }
     health.remaining=2;
     if (st.hp <= 0) {
+      const capStatus = this.getLandmarkCaptureStatus(def.id);
+      if (!capStatus.canCapture) {
+        st.hp = def.guardianHp;
+        st.garrison = createFullLandmarkGarrison(def.tier);
+        this.syncLandmarkVisual(def.id);
+        sfx.error();
+        this.cb.onToast(this.describeCaptureBlock(def, capStatus));
+        this.scheduleSave();
+        this.emitSnapshot();
+        return;
+      }
       st.owner = 'player';
       st.ownerTag = PLAYER_ALLIANCE_TAG;
       st.hp = def.guardianHp;
+      st.garrison = createFullLandmarkGarrison(def.tier);
       st.lastTributeAt = Date.now();
+      const shieldDays = def.tier === 'congress' ? CONGRESS_SHIELD_DAYS : SHRINE_SHIELD_DAYS;
+      st.shieldUntil = Date.now() + getLandmarkShieldDurationMs(def.tier);
       this.res.gold += def.captureRewardGold;
       this.res.crystal += def.captureRewardCrystal;
       this.kills += def.tier === 'congress' ? 5 : 1;
       sfx.kill({ x: def.tx + 0.5, z: def.ty + 0.5 });
       this.spawnBurst(def.tx + 0.5, 2.6, def.ty + 0.5, 0xfacc15, 28);
-      this.addFloatText(def.tx + 0.5, 3.4, def.ty + 0.5, `CAPTURED! +${def.captureRewardGold}G`, '#fde047');
+      this.addFloatText(def.tx + 0.5, 3.4, def.ty + 0.5, `CAPTURED! ${shieldDays}d SHIELD`, '#fde047');
       this.syncLandmarkVisual(def.id);
       this.recalcRates();
       this.cb.onToast(
-        `Captured ${def.name}! +${def.captureRewardGold} Gold, +${def.captureRewardCrystal} Crystal, +${def.rateBonusPct}% Production!`,
+        `Captured ${def.name}! Protected by a ${shieldDays}-day barrier shield (+${def.rateBonusPct}% Production).`,
       );
       this.cb.onWorldEvent?.(
-        `[${PLAYER_ALLIANCE_TAG}] captured ${def.name} at (${def.tx}, ${def.ty})! (+${def.rateBonusPct}% Prod, +${def.atkBonusPct}% ATK)`,
+        `[${PLAYER_ALLIANCE_TAG}] captured ${def.name} (${def.tx}, ${def.ty}) with a ${shieldDays}-day protective barrier!`,
         { x: def.tx, y: def.ty, label: def.name },
         'world',
       );
@@ -4699,7 +4963,8 @@ export class RealmEngine {
     const lmBuffs = computeLandmarkBuffs(this.worldLandmarkDefs, this.worldLandmarkStates);
     const skinBuffs = getSkinEffectiveBuffs(this.castleSkinId, this.castleEnchantLv);
     const atkMult = 1 + (lmBuffs.atkBonusPct + skinBuffs.atkPct) / 100;
-    const defMult = 1 + skinBuffs.defPct / 100;
+    const towerStats = this.getKingdomTowerStats();
+    const defMult = 1 + (skinBuffs.defPct + towerStats.defPct) / 100;
     const marchMult = 1 + skinBuffs.marchPct / 100;
     const gatherMult = (1 + this.research.harvest * 0.15) * (1 + skinBuffs.gatherPct / 100);
     for (const t of this.troops) {
@@ -4898,6 +5163,7 @@ export class RealmEngine {
         bellCooldownUntil: this.bellCooldownUntil,
         bellBuffUntil: this.bellBuffUntil,
         rallyBuffUntil: this.rallyBuffUntil,
+        castleShieldUntil: this.castleShieldUntil,
       },
       trainingQueue: this.trainingQueue.map((j) => ({ ...j })),
       upgradeJobs: this.upgradeJobs.map((j) => ({ ...j })),
@@ -4920,7 +5186,15 @@ export class RealmEngine {
       worldLandmarks: Object.fromEntries(
         Object.entries(this.worldLandmarkStates).map(([k, v]) => [
           k,
-          { owner: v.owner, ownerTag: v.ownerTag, hp: v.hp, maxHp: v.maxHp, lastTributeAt: v.lastTributeAt },
+          {
+            owner: v.owner,
+            ownerTag: v.ownerTag,
+            hp: v.hp,
+            maxHp: v.maxHp,
+            lastTributeAt: v.lastTributeAt,
+            shieldUntil: v.shieldUntil || 0,
+            garrison: v.garrison ? { ...v.garrison } : undefined,
+          },
         ]),
       ),
     };
@@ -5024,6 +5298,7 @@ export class RealmEngine {
         bearingDeg: comp.bearingDeg,
         upgradeEndsAt: upJob?.endsAt,
         upgradeDurationSec: upJob?.durationSec,
+        shieldUntil: isPlayerCitadel ? this.castleShieldUntil : undefined,
       };
     } else if (this.selected?.kind === 'world_landmark') {
       const lmId = this.selected.landmarkId;
@@ -5059,6 +5334,10 @@ export class RealmEngine {
           lastTributeAt: st.lastTributeAt,
           colorHex: def.colorHex,
           footprint: def.footprint,
+          shieldUntil: st.shieldUntil || 0,
+          garrison: st.garrison ? { ...st.garrison } : createFullLandmarkGarrison(def.tier),
+          garrisonMax: def.garrisonTotal,
+          captureStatus: this.getLandmarkCaptureStatus(def.id),
           activeUnits:
             this.troops.filter((t) => t.order.kind === 'capture' && t.order.landmarkId === def.id).length +
             this.gateSpawnQueue.filter((q) => q.order.kind === 'capture' && q.order.landmarkId === def.id).length,
@@ -5188,6 +5467,7 @@ export class RealmEngine {
           landmarkId: def.id,
           nextMarchLimit: isCastle ? marchLimit + 50 : undefined,
           nextGarrisonCap: isCastle ? garrisonCapacity + 150 : undefined,
+          shieldUntil: isCastle ? this.castleShieldUntil : undefined,
           distanceKm: comp.km,
           compassLabel: comp.label,
           bearingDeg: comp.bearingDeg,
@@ -5340,6 +5620,7 @@ export class RealmEngine {
         bellCooldownUntil: this.bellCooldownUntil,
         bellBuffUntil: this.bellBuffUntil,
         rallyBuffUntil: this.rallyBuffUntil,
+        castleShieldUntil: this.castleShieldUntil,
         lastSummonText: this.lastSummonText,
       },
       res: { ...this.res },
@@ -5376,13 +5657,13 @@ export class RealmEngine {
           const b = this.selected.ref;
           if (!b.isEnemy && b.type === 'citadel') {
             const p = this.projectToScreen(b.x, 0.35, b.z);
-            return p ? { view: 'world' as const, x: p.x, y: p.y } : null;
+            return { view: 'world' as const, x: p?.x ?? 0, y: p?.y ?? 0 };
           }
         }
         if (this.viewMode === 'kingdom' && this.selected?.kind === 'kingdom_landmark' && this.selected.landmarkId === 'castle') {
           const cp = this.getLandmarkWorldPos('castle');
           const p = this.projectToScreen(cp.x, 0.6, cp.z);
-          return p ? { view: 'kingdom' as const, x: p.x, y: p.y } : null;
+          return { view: 'kingdom' as const, x: p?.x ?? 0, y: p?.y ?? 0 };
         }
         return null;
       })(),
@@ -5461,15 +5742,21 @@ export class RealmEngine {
         tier: d.tier,
         colorHex: d.colorHex,
         owner: this.worldLandmarkStates[d.id]?.owner ?? 'neutral',
+        shieldUntil: this.worldLandmarkStates[d.id]?.shieldUntil || 0,
+        garrisonTierLabel: d.tierLabel,
+        garrisonTotal: this.worldLandmarkStates[d.id]?.garrison?.total ?? d.garrisonTotal,
       })),
       kingdomPower: (() => {
         const lmBuffs = computeLandmarkBuffs(this.worldLandmarkDefs, this.worldLandmarkStates);
+        const towerStats = this.getKingdomTowerStats();
         const techSum = this.research.infantry + this.research.archer + this.research.cavalry + this.research.harvest;
         const playerBldgs = this.buildings.filter((b) => !b.isEnemy).length;
         return (
           citadelLevel * 600 +
           totalTroops * 12 +
           playerBldgs * 95 +
+          towerStats.plotPower +
+          towerStats.powerBonus +
           techSum * 140 +
           this.kills * 45 +
           lmBuffs.powerBonus
@@ -5482,6 +5769,8 @@ export class RealmEngine {
           capturedB: b.capturedB,
           capturedA: b.capturedA,
           holdsCongress: b.holdsCongress,
+          totalHeld: b.totalHeld,
+          maxAllowed: b.maxAllowed,
           rateBonusPct: b.rateBonusPct,
           atkBonusPct: b.atkBonusPct,
         };
@@ -5984,8 +6273,11 @@ export class RealmEngine {
     this.kingdomEffects.group.visible = inKingdom;
     this.tileReticle.visible = !inKingdom;
     this.orderRing.visible = !inKingdom;
+    const wallNow = Date.now();
+    const castleShieldActive = isShieldActive(this.castleShieldUntil, wallNow);
     if (!inKingdom) {
-      for (const mesh of this.worldLandmarkMeshes.values()) {
+      let anyShieldDissolved = false;
+      for (const [id, mesh] of this.worldLandmarkMeshes.entries()) {
         const floater = mesh.userData.floater as THREE.Object3D | undefined;
         if (floater) {
           const baseY = (mesh.userData.floaterBaseY as number) || 1.6;
@@ -5999,13 +6291,110 @@ export class RealmEngine {
         }
         const wf = mesh.userData.waveFlags as WaveFlagEntry[] | undefined;
         if (wf && wf.length > 0) animateWaveFlags(wf, this.time, 4.4);
+        const lmSt = this.worldLandmarkStates[id];
+        const lmDef = this.worldLandmarkDefs.find((d) => d.id === id);
+        if (lmSt && lmDef) {
+          // Detect automatic barrier timer expiration -> dissolve permanently until recaptured
+          if (lmSt.shieldUntil > 0 && wallNow >= lmSt.shieldUntil) {
+            lmSt.shieldUntil = -1;
+            anyShieldDissolved = true;
+            const by = lmDef.tier === 'congress' ? 4.2 : 2.3;
+            this.spawnBurst(lmDef.tx + 0.5, by, lmDef.ty + 0.5, lmDef.colorNum, 28);
+            this.addFloatText(
+              lmDef.tx + 0.5,
+              lmDef.tier === 'congress' ? 5.6 : 3.2,
+              lmDef.ty + 0.5,
+              'BARRIER DISSOLVED!',
+              lmDef.colorHex,
+            );
+            this.cb.onToast(`Protective barrier on ${lmDef.name} has dissolved — now open for capture!`);
+            this.cb.onWorldEvent?.(
+              `Protective barrier on ${lmDef.name} (${lmDef.tx}, ${lmDef.ty}) has dissolved. It is now open for capture!`,
+              { x: lmDef.tx, y: lmDef.ty, label: lmDef.name },
+              'world',
+            );
+          }
+
+          const shieldActive = isShieldActive(lmSt.shieldUntil, wallNow);
+          const shieldColor = lmSt.owner === 'player' ? 0x22c55e : lmDef.colorNum;
+          updateBarrierDome(mesh, this.time, shieldActive, shieldColor, dt);
+
+          // Animate subtle idle bobbing on visible 3D honor guard figures
+          const guardEntries = mesh.userData.guardEntries as
+            | Array<{ obj: THREE.Object3D; threshold: number; baseY: number; phase: number }>
+            | undefined;
+          if (guardEntries) {
+            for (const ge of guardEntries) {
+              if (!ge.obj.visible) continue;
+              ge.obj.position.y = ge.baseY + Math.sin(this.time * 2.4 + ge.phase) * 0.03;
+            }
+          }
+
+          // Project crisp floating barrier timer / "Open" pill BELOW each shrine & Congress base
+          const distToCam = Math.hypot(lmDef.tx + 0.5 - this.camTarget.x, lmDef.ty + 0.5 - this.camTarget.z);
+          let labelEl = this.landmarkShieldLabels.get(id);
+          if (distToCam < 78) {
+            const baseFrontOffset = lmDef.tier === 'congress' ? 4.3 : lmDef.tier === 'A' ? 2.45 : lmDef.tier === 'B' ? 2.15 : 1.75;
+            const scr = this.projectToScreen(
+              lmDef.tx + 0.5 + baseFrontOffset * 0.7,
+              0,
+              lmDef.ty + 0.5 + baseFrontOffset * 0.7,
+            );
+            const inBounds =
+              scr &&
+              scr.x >= -80 &&
+              scr.x <= window.innerWidth + 80 &&
+              scr.y >= -40 &&
+              scr.y <= window.innerHeight + 40;
+            if (scr && inBounds) {
+              if (!labelEl) {
+                labelEl = document.createElement('div');
+                labelEl.className = 'landmark-shield-tag';
+                this.fxLayer.appendChild(labelEl);
+                this.landmarkShieldLabels.set(id, labelEl);
+              }
+              labelEl.style.display = 'block';
+              labelEl.style.left = `${scr.x}px`;
+              labelEl.style.top = `${scr.y + 8}px`;
+              if (shieldActive) {
+                const remLabel = formatShieldDuration(lmSt.shieldUntil - wallNow);
+                const accent = lmSt.owner === 'player' ? '#4ade80' : lmDef.colorHex;
+                labelEl.style.borderColor = accent;
+                labelEl.style.color = accent;
+                labelEl.textContent = `🛡 ${remLabel}`;
+              } else {
+                const openAccent = lmSt.owner === 'player' ? '#4ade80' : '#7dd3fc';
+                labelEl.style.borderColor = openAccent;
+                labelEl.style.color = openAccent;
+                labelEl.textContent = lmSt.owner === 'player' ? 'Held · Open' : 'Open';
+              }
+            } else if (labelEl) {
+              labelEl.style.display = 'none';
+            }
+          } else if (labelEl) {
+            labelEl.style.display = 'none';
+          }
+        }
+      }
+      if (anyShieldDissolved) {
+        this.scheduleSave();
+        this.emitSnapshot();
+      }
+      for (const b of this.buildings) {
+        if (!b.isEnemy && b.type === 'citadel') {
+          updateBarrierDome(b.mesh, this.time, castleShieldActive, 0x34d399, dt);
+        }
+      }
+    } else {
+      for (const el of this.landmarkShieldLabels.values()) {
+        el.style.display = 'none';
       }
     }
     if (inKingdom) {
       this.targetSelRing.visible = false;
       this.buildGhostGroup.visible = false;
       this.kingdomScene.group.visible = true;
-      this.kingdomScene.update(dt, this.time, tm.emissiveBoost);
+      this.kingdomScene.update(dt, this.time, tm.emissiveBoost, castleShieldActive);
     } else {
       this.kingdomScene.group.visible = false;
       if (
@@ -7516,6 +7905,8 @@ export class RealmEngine {
     });
     this.floatTexts.forEach((f) => f.el.remove());
     this.landmarkHitLabels.forEach(h=>h.el.remove());this.landmarkHitLabels.clear();
+    this.landmarkShieldLabels.forEach((el) => el.remove());
+    this.landmarkShieldLabels.clear();
     this.impactReactions.clear();this.fallenVisuals.length=0;
     this.kingdomLabelEls.forEach((el) => el.remove());
     this.kingdomLabelEls.clear();

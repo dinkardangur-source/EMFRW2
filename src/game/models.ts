@@ -8,6 +8,7 @@ import { createSurfaceTextures, type SurfaceKind } from './surfaceTextures';
 import { makeMonsterTemplate, cloneMonsterTemplate } from './monsterVisuals';
 import { heritageRoofGeometry } from './heritageGeometry';
 import { buildResourceAsset, buildSettlementAsset } from './worldAssets';
+import { ensureBarrierDome } from './castleSkinVisual';
 
 export interface GlowingEntry {
   mat: THREE.MeshStandardMaterial;
@@ -1199,6 +1200,100 @@ export class ModelLibrary {
     g.userData.waveFlags = waveFlags;
     g.userData.runeMat = runeMat;
     g.userData.beamMat = beamMat;
+
+    // Symbolic 3D Honor Guard Ring representing the 100,000 T1–T4 garrison inside
+    // Balanced 45% Infantry / 35% Archers / 20% Cavalry composition
+    const guardGroup = new THREE.Group();
+    guardGroup.name = 'landmark_guard_ring';
+    const guardRoster: Array<'magar' | 'limbu' | 'thakuri'> =
+      tier === 'congress'
+        ? ['magar', 'limbu', 'thakuri', 'magar', 'limbu', 'magar', 'thakuri', 'limbu', 'magar']
+        : ['magar', 'limbu', 'thakuri', 'magar', 'limbu', 'magar'];
+    const guardRingR = tier === 'congress' ? 3.88 : tier === 'A' ? 2.02 : tier === 'B' ? 1.78 : 1.38;
+    const guardAccentMat = new THREE.MeshStandardMaterial({
+      color: meta.colorNum,
+      emissive: meta.beamColor,
+      emissiveIntensity: 0.28,
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const guardDarkMat = this.stdMat('lmGuardSteel', { color: 0x3f4752, metalness: 0.55, roughness: 0.4 });
+    const guardSkinMat = this.stdMat('lmGuardSkin', { color: 0xd6a67e, roughness: 0.78 });
+    const guardHorseMat = this.stdMat('lmGuardHorse', { color: 0x6b442a, roughness: 0.85 });
+    const guardScale = tier === 'congress' ? 1.05 : tier === 'A' ? 0.92 : tier === 'B' ? 0.86 : 0.8;
+    const guardEntries: Array<{
+      obj: THREE.Object3D;
+      threshold: number;
+      baseY: number;
+      phase: number;
+    }> = [];
+
+    for (let i = 0; i < guardRoster.length; i++) {
+      const kind = guardRoster[i];
+      const ang = (i / guardRoster.length) * Math.PI * 2 + 0.35;
+      const fig = new THREE.Group();
+
+      if (kind === 'thakuri') {
+        // Mounted Cavalry guard with tier-accented banner lance
+        const horse = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.48), guardHorseMat);
+        horse.position.y = 0.24;
+        const neck = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 0.14), guardHorseMat);
+        neck.position.set(0, 0.38, 0.22);
+        neck.rotation.x = -0.35;
+        const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.28, 6), guardAccentMat);
+        torso.position.y = 0.48;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.075, 6, 6), guardSkinMat);
+        head.position.y = 0.67;
+        const lance = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.82, 5), guardDarkMat);
+        lance.position.set(0.14, 0.64, 0.08);
+        const pennant = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.018), guardAccentMat);
+        pennant.position.set(0.23, 0.94, 0.08);
+        fig.add(horse, neck, torso, head, lance, pennant);
+      } else if (kind === 'limbu') {
+        // Archer guard with bow silhouette & quiver
+        const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.1, 0.36, 6), guardAccentMat);
+        torso.position.y = 0.26;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.075, 6, 6), guardSkinMat);
+        head.position.y = 0.5;
+        const bow = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.016, 5, 10, Math.PI), guardDarkMat);
+        bow.position.set(0.1, 0.34, 0.12);
+        bow.rotation.z = -Math.PI / 2;
+        fig.add(torso, head, bow);
+      } else {
+        // Infantry warrior with shield & khukuri blade
+        const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.11, 0.38, 6), guardAccentMat);
+        torso.position.y = 0.27;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), guardSkinMat);
+        head.position.y = 0.52;
+        const shield = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.04), guardDarkMat);
+        shield.position.set(-0.12, 0.3, 0.1);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.34, 0.05), gold);
+        blade.position.set(0.13, 0.38, 0.08);
+        blade.rotation.z = -0.35;
+        fig.add(torso, head, shield, blade);
+      }
+
+      fig.scale.setScalar(guardScale);
+      fig.position.set(Math.cos(ang) * guardRingR, 0.02, Math.sin(ang) * guardRingR);
+      fig.rotation.y = Math.atan2(Math.cos(ang), Math.sin(ang));
+      guardGroup.add(fig);
+      guardEntries.push({
+        obj: fig,
+        threshold: i / guardRoster.length,
+        baseY: 0.02,
+        phase: i * 1.13,
+      });
+    }
+    g.add(guardGroup);
+    g.userData.guardEntries = guardEntries;
+    g.userData.guardAccentMat = guardAccentMat;
+    g.userData.guardBaseColor = meta.colorNum;
+    g.userData.guardBaseBeam = meta.beamColor;
+
+    // Protective barrier shield dome (golden for Congress 28d, tier-colored for Shrines 14d)
+    const domeRadius = tier === 'congress' ? 5.2 : tier === 'A' ? 2.9 : tier === 'B' ? 2.55 : 2.15;
+    const domeHeightScale = tier === 'congress' ? 1.85 : tier === 'A' ? 1.55 : tier === 'B' ? 1.45 : 1.35;
+    ensureBarrierDome(g, domeRadius, meta.colorNum, domeHeightScale);
 
     return this.enableShadow(g, true, true);
   }

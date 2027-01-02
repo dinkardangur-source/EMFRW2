@@ -27,9 +27,13 @@ export interface ResourceBundle {
   crystal: number;
 }
 
+export type AdminRoleType = 'superadmin' | 'moderator';
+
+export type AdminConsoleTab = 'players' | 'alliances' | 'events' | 'mail' | 'admins';
+
 export interface AdminRoleRecord {
   uid: string;
-  role: 'superadmin' | 'moderator';
+  role: AdminRoleType;
   label: string;
 }
 
@@ -149,17 +153,107 @@ export function formatBanRemaining(
   return `${m}m ${String(s).padStart(2, '0')}s remaining`;
 }
 
-/** Checks if the current signed-in user holds server-enforced Admin authority. */
-export async function checkIsAdmin(user: User | null): Promise<boolean> {
-  if (!user) return false;
+/** Validates a Firebase UID against the Firestore document ID pattern. */
+export function isValidAdminUid(uid: string): boolean {
+  const clean = uid.trim();
+  return clean.length > 0 && clean.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(clean);
+}
+
+/** Normalizes and clamps an admin/moderator display label (1–64 chars). */
+export function sanitizeAdminLabel(label: string): string {
+  return label.trim().slice(0, 64);
+}
+
+export function canManageAdmins(role: AdminRoleType | null): boolean {
+  return role === 'superadmin';
+}
+
+export function canAccessAdminTab(role: AdminRoleType | null, tab: AdminConsoleTab): boolean {
+  if (!role) return false;
+  if (role === 'superadmin') return true;
+  return tab === 'players' || tab === 'mail';
+}
+
+/** Returns the server-enforced admin role ('superadmin' | 'moderator' | null) for a signed-in user. */
+export async function getAdminRole(user: User | null): Promise<AdminRoleType | null> {
+  if (!user) return null;
   if (user.emailVerified && (user.email || '').toLowerCase() === BOOTSTRAP_OWNER_EMAIL) {
-    return true;
+    return 'superadmin';
   }
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
-    return snap.exists();
+    if (!snap.exists()) return null;
+    const role = snap.data()?.role;
+    return role === 'superadmin' ? 'superadmin' : 'moderator';
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/** Checks if the current signed-in user holds server-enforced Admin authority. */
+export async function checkIsAdmin(user: User | null): Promise<boolean> {
+  return (await getAdminRole(user)) !== null;
+}
+
+export async function adminListRoles(): Promise<AdminRoleRecord[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'admins'), limit(100)));
+    const out: AdminRoleRecord[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      out.push({
+        uid: String(d.uid || docSnap.id),
+        role: d.role === 'superadmin' ? 'superadmin' : 'moderator',
+        label: String(d.label || 'Admin'),
+      });
+    });
+    out.sort((a, b) => {
+      if (a.role !== b.role) return a.role === 'superadmin' ? -1 : 1;
+      return a.label.localeCompare(b.label);
+    });
+    return out;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'admins');
+  }
+}
+
+export async function adminUpsertRole(input: {
+  uid: string;
+  role: AdminRoleType;
+  label: string;
+}): Promise<void> {
+  const uid = input.uid.trim();
+  const label = sanitizeAdminLabel(input.label);
+  if (!isValidAdminUid(uid)) {
+    throw new Error('Enter a valid Firebase UID (letters, numbers, _ or - only).');
+  }
+  if (!label) {
+    throw new Error('Enter a display label for this admin or moderator.');
+  }
+  const ref = doc(db, 'admins', uid);
+  try {
+    const existing = await getDoc(ref);
+    await setDoc(ref, {
+      uid,
+      role: input.role === 'superadmin' ? 'superadmin' : 'moderator',
+      label,
+      createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `admins/${uid}`);
+  }
+}
+
+export async function adminRemoveRole(uid: string): Promise<void> {
+  const clean = uid.trim();
+  if (!isValidAdminUid(clean)) {
+    throw new Error('Invalid admin UID.');
+  }
+  try {
+    await deleteDoc(doc(db, 'admins', clean));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `admins/${clean}`);
   }
 }
 

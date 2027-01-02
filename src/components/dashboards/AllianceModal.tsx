@@ -30,6 +30,7 @@ import {
   Vote,
   X,
 } from 'lucide-react';
+import { formatShieldDuration, isShieldActive } from '../../game/worldSearch';
 import { adminListAlliances } from '../../game/adminService';
 import {
   ALLIANCE_RANK_META,
@@ -180,6 +181,7 @@ export function AllianceModal({
   const [loadingDir, setLoadingDir] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const [confirmReleaseId, setConfirmReleaseId] = useState<string | null>(null);
 
   // Create new alliance form
   const [createName, setCreateName] = useState('');
@@ -1419,6 +1421,20 @@ export function AllianceModal({
                   {/* SHRINE */}
                   {menuTab === 'shrine' && (
                     <div className="flex flex-col gap-2.5">
+                      <div className="rounded-lg bg-[#131c2b] border border-[#d6a244]/40 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-200 font-semibold">
+                          Territory Cap (C → B → A → Congress)
+                        </span>
+                        <span
+                          className={`font-mono-num font-black ${
+                            snap.shrineBuffs.totalHeld >= snap.shrineBuffs.maxAllowed
+                              ? 'text-rose-300'
+                              : 'text-emerald-300'
+                          }`}
+                        >
+                          {snap.shrineBuffs.totalHeld} / {snap.shrineBuffs.maxAllowed} Held
+                        </span>
+                      </div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                         <div className="rounded-lg bg-[#131c2b] border border-slate-600/50 p-2">
                           <div className="text-[9.5px] text-slate-300">Tier C Shrines</div>
@@ -1440,34 +1456,95 @@ export function AllianceModal({
                         </div>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {shrinesList.slice(0, 10).map((lm) => {
-                          const prettyName = lm.id.replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
-                          return (
-                            <div key={lm.id} className="rounded-xl bg-[#131c2b] border border-slate-600/50 p-2.5 flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-[#ffe49c] truncate">{prettyName}</div>
-                                <div className="text-[10px] font-mono-num text-slate-300">
-                                  {lm.tier === 'congress' ? 'Imperial Congress' : `Tier ${lm.tier} Shrine`} ·{' '}
-                                  <span className={lm.owner === 'player' ? 'text-[#4ade80]' : lm.owner === 'enemy' ? 'text-rose-300' : 'text-slate-300'}>
-                                    {lm.owner === 'player' ? 'Held' : lm.owner === 'enemy' ? 'Enemy' : 'Neutral'}
-                                  </span>{' '}
-                                  · ({Math.round(lm.x)}, {Math.round(lm.z)})
+                        {[...shrinesList]
+                          .sort((a, b) => (a.owner === 'player' ? -1 : 1) - (b.owner === 'player' ? -1 : 1))
+                          .slice(0, 12)
+                          .map((lm) => {
+                            const def = engine.getWorldLandmarkDefs().find((d) => d.id === lm.id);
+                            const capStatus = engine.getLandmarkCaptureStatus(lm.id);
+                            const prettyName =
+                              def?.name ?? lm.id.replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+                            const statusLabel =
+                              lm.owner === 'player'
+                                ? 'Held'
+                                : isShieldActive(lm.shieldUntil, now)
+                                  ? `Shield ${formatShieldDuration((lm.shieldUntil || 0) - now)}`
+                                  : capStatus.reason === 'limit_reached'
+                                    ? 'Cap Full'
+                                    : capStatus.reason === 'missing_link'
+                                      ? 'Locked'
+                                      : 'Open';
+                            const statusCls =
+                              lm.owner === 'player'
+                                ? 'text-[#4ade80]'
+                                : isShieldActive(lm.shieldUntil, now)
+                                  ? 'text-amber-300'
+                                  : capStatus.reason === 'limit_reached'
+                                    ? 'text-rose-300'
+                                    : capStatus.reason === 'missing_link'
+                                      ? 'text-slate-400'
+                                      : 'text-sky-300';
+                            return (
+                              <div key={lm.id} className="rounded-xl bg-[#131c2b] border border-slate-600/50 p-2.5 flex flex-col gap-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-[#ffe49c] truncate">{prettyName}</div>
+                                    <div className="text-[10px] font-mono-num text-slate-300 truncate">
+                                      {lm.tier === 'congress' ? 'Congress' : `Tier ${lm.tier}`} ·{' '}
+                                      <span className={statusCls}>{statusLabel}</span>
+                                      {lm.owner === 'player' && isShieldActive(lm.shieldUntil, now)
+                                        ? ` · ${formatShieldDuration((lm.shieldUntil || 0) - now)}`
+                                        : ''}{' '}
+                                      · ({Math.round(lm.x)}, {Math.round(lm.z)})
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      engine.setViewMode('world');
+                                      engine.focusWorldLandmark(lm.id);
+                                      onClose();
+                                    }}
+                                    className="px-2 py-1 rounded bg-[#283956] border border-slate-500/60 text-[10px] font-bold text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
+                                  >
+                                    <MapPin className="w-3 h-3 text-[#facc15]" /> Go
+                                  </button>
                                 </div>
+                                {lm.owner === 'player' && (
+                                  confirmReleaseId === lm.id ? (
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-[10px] text-rose-200 flex-1">Release to Neutral?</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          engine.releaseLandmark(lm.id);
+                                          setConfirmReleaseId(null);
+                                        }}
+                                        className="px-2 py-0.5 rounded bg-rose-600 text-[10px] font-bold text-white cursor-pointer"
+                                      >
+                                        Confirm
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmReleaseId(null)}
+                                        className="px-2 py-0.5 rounded bg-slate-700 text-[10px] text-slate-100 cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmReleaseId(lm.id)}
+                                      className="self-start px-2 py-0.5 rounded bg-[#2a171c] hover:bg-[#3a1f26] border border-rose-400/40 text-[10px] font-semibold text-rose-200 cursor-pointer"
+                                    >
+                                      Release Shrine
+                                    </button>
+                                  )
+                                )}
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  engine.setViewMode('world');
-                                  engine.teleportTo(lm.x, lm.z);
-                                  onClose();
-                                }}
-                                className="px-2 py-1 rounded bg-[#283956] border border-slate-500/60 text-[10px] font-bold text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
-                              >
-                                <MapPin className="w-3 h-3 text-[#facc15]" /> Go
-                              </button>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
                       </div>
                     </div>
                   )}

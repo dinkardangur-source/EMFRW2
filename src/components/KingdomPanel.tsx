@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { RealmEngine } from '../game/engine';
+import { formatShieldDuration, isShieldActive } from '../game/worldSearch';
 import {
   GameSnapshot,
   KINGDOM_LANDMARKS,
@@ -186,11 +187,15 @@ export function KingdomPanel({ sel, snap, engine, onOpenModal }: KingdomPanelPro
               <span className="font-mono-num text-[#8fd16f]">
                 {builtType === 'barracks'
                   ? `+${plot.level} garrison trained`
-                  : `${(
-                      (Object.values(builtDef.rate)[0] || 0) *
-                      (1 + (plot.level - 1) * 0.65) *
-                      (1 + k.research.harvest * 0.15)
-                    ).toFixed(1)}/s`}
+                  : builtType === 'crystal_tower'
+                    ? `+${plot.level * 9}% Def · +${plot.level * 120} Pwr`
+                    : builtType === 'arcane_tower'
+                      ? `+${plot.level * 14}% Def · +${plot.level * 180} Pwr`
+                      : `${(
+                          (Object.values(builtDef.rate)[0] || 0) *
+                          (1 + (plot.level - 1) * 0.65) *
+                          (1 + k.research.harvest * 0.15)
+                        ).toFixed(1)}/s`}
               </span>
             </div>
             {sel.upgradeEndsAt && sel.upgradeDurationSec ? (() => {
@@ -343,6 +348,42 @@ export function KingdomPanel({ sel, snap, engine, onOpenModal }: KingdomPanelPro
               <span>Plots: {k.unlockedPlots}/{k.totalPlots}</span>
             </div>
           </div>
+
+          {(() => {
+            const sUntil = sel.shieldUntil ?? k.castleShieldUntil ?? 0;
+            const sActive = isShieldActive(sUntil, now);
+            const sRem = Math.max(0, sUntil - now);
+            return (
+              <div className="bg-[#0b1918] border border-emerald-400/40 rounded-md p-2 flex flex-col gap-1.5 text-[10px]">
+                <div className="flex items-center justify-between font-mono-num">
+                  <span className="flex items-center gap-1.5 font-semibold text-emerald-200">
+                    <Shield className="w-3.5 h-3.5 text-emerald-300" />
+                    Castle Barrier Shield
+                  </span>
+                  <span className={`font-bold ${sActive ? 'text-emerald-300' : 'text-slate-400'}`}>
+                    {sActive ? formatShieldDuration(sRem) : 'Unshielded'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {[
+                    { days: 1, cost: 5 },
+                    { days: 14, cost: 25 },
+                    { days: 28, cost: 45 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.days}
+                      type="button"
+                      disabled={snap.res.crystal < opt.cost}
+                      onClick={() => engine.activateCastleShield(opt.days, opt.cost)}
+                      className="px-1.5 py-1 rounded bg-[#14302c] hover:bg-[#1c443e] disabled:bg-[#111722] disabled:text-slate-500 border border-emerald-400/35 disabled:border-white/10 text-[9.5px] font-mono-num font-semibold text-emerald-100 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      +{opt.days}d ({opt.cost}C)
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {sel.upgradeEndsAt && sel.upgradeDurationSec ? (() => {
             const totalMs = sel.upgradeDurationSec * 1000;

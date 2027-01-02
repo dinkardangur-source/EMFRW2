@@ -1,3 +1,5 @@
+import type { LandmarkCaptureStatus } from './worldSearch';
+
 export const STORAGE_KEY = 'empire_of_2048_save_v1';
 export const LEGACY_STORAGE_KEY = 'realm_of_2048_save_v1';
 
@@ -15,10 +17,10 @@ export const HOME_Y = 1064;
 export const DEFAULT_SEED = 204877;
 
 export const STARTER_RESOURCES: Resources = {
-  food: 10000,
-  wood: 10000,
-  stone: 10000,
-  gold: 10000,
+  food: 50000,
+  wood: 50000,
+  stone: 50000,
+  gold: 50000,
   crystal: 100,
 };
 
@@ -434,7 +436,14 @@ export type KingdomLandmarkId =
   | 'bell_tower'
   | 'main_gate';
 
-export type KingdomPlotBuildingType = 'barracks' | 'lumber' | 'house' | 'farm' | 'mine';
+export type KingdomPlotBuildingType =
+  | 'barracks'
+  | 'lumber'
+  | 'house'
+  | 'farm'
+  | 'mine'
+  | 'crystal_tower'
+  | 'arcane_tower';
 
 export type ResearchKey = 'infantry' | 'archer' | 'cavalry' | 'harvest';
 
@@ -602,10 +611,10 @@ const PLOT_Z_ROWS = [-11.2, -5.6, 0.0, 5.6, 11.2];
 export const KINGDOM_PLOT_SLOTS: KingdomPlotSlotDef[] = [
   // West Wing inner column (1–5: unlocked at Lv.1!)
   ...PLOT_Z_ROWS.map((z, i) => ({ slotId: i + 1, unlockLevel: 1, x: -15.6, z })),
-  // West Wing outer column (6–10)
+  // West Wing outer column (6–10; slot 6 unlocked at Lv.1 so all 6 starter buildings fit inside Kingdom)
   ...PLOT_Z_ROWS.map((z, i) => ({
     slotId: i + 6,
-    unlockLevel: i < 3 ? 2 : 3,
+    unlockLevel: i === 0 ? 1 : i < 3 ? 2 : 3,
     x: -19.8,
     z,
   })),
@@ -633,11 +642,13 @@ export const KINGDOM_PLOT_BUILDINGS: Array<{
   cost: Partial<Resources>;
   rate: Partial<Resources>;
 }> = [
-  { type: 'barracks', name: 'Royal Barracks', shortName: 'Barracks', rateLabel: 'Train +1 guard', cost: { wood: 35, stone: 25, gold: 20 }, rate: {} },
-  { type: 'lumber',   name: 'Lumber Mill',    shortName: 'Lumber',   rateLabel: '+2.2 Wood/s',    cost: { wood: 20, gold: 10 },            rate: { wood: 2.2 } },
-  { type: 'house',    name: 'Gold House',     shortName: 'Gold',     rateLabel: '+2.4 Gold/s',    cost: { wood: 22, stone: 12 },           rate: { gold: 2.4 } },
-  { type: 'farm',     name: 'Windmill Farm',  shortName: 'Farm',     rateLabel: '+2.6 Food/s',    cost: { wood: 16, gold: 6 },             rate: { food: 2.6 } },
-  { type: 'mine',     name: 'Stone Quarry',   shortName: 'Stone',    rateLabel: '+2.0 Stone/s',   cost: { wood: 24, stone: 10 },           rate: { stone: 2.0 } },
+  { type: 'crystal_tower', name: 'One-Star Crystal Tower', shortName: 'Crystal Tower', rateLabel: '+9% Def · +120 Pwr', cost: { wood: 45, stone: 55, gold: 40 }, rate: {} },
+  { type: 'arcane_tower',  name: 'Arcane Crystal Tower',   shortName: 'Arcane Tower',  rateLabel: '+14% Def · +180 Pwr', cost: { wood: 60, stone: 80, gold: 70, crystal: 8 }, rate: {} },
+  { type: 'barracks',      name: 'Royal Barracks',         shortName: 'Barracks',      rateLabel: 'Train +1 guard',    cost: { wood: 35, stone: 25, gold: 20 }, rate: {} },
+  { type: 'lumber',        name: 'Lumber Mill',            shortName: 'Lumber',        rateLabel: '+2.2 Wood/s',       cost: { wood: 20, gold: 10 },            rate: { wood: 2.2 } },
+  { type: 'house',         name: 'Gold House',             shortName: 'Gold',          rateLabel: '+2.4 Gold/s',       cost: { wood: 22, stone: 12 },           rate: { gold: 2.4 } },
+  { type: 'farm',          name: 'Windmill Farm',          shortName: 'Farm',          rateLabel: '+2.6 Food/s',       cost: { wood: 16, gold: 6 },             rate: { food: 2.6 } },
+  { type: 'mine',          name: 'Stone Quarry',           shortName: 'Stone',         rateLabel: '+2.0 Stone/s',      cost: { wood: 24, stone: 10 },           rate: { stone: 2.0 } },
 ];
 
 export interface KingdomPlotState {
@@ -656,6 +667,7 @@ export interface KingdomSaveData {
   bellCooldownUntil: number;
   bellBuffUntil: number;
   rallyBuffUntil: number;
+  castleShieldUntil?: number;
 }
 
 export interface KingdomSnapshot {
@@ -673,6 +685,7 @@ export interface KingdomSnapshot {
   bellCooldownUntil: number;
   bellBuffUntil: number;
   rallyBuffUntil: number;
+  castleShieldUntil: number;
   lastSummonText: string;
 }
 
@@ -742,6 +755,17 @@ export interface SelectedSnapshot {
   lastTributeAt?: number;
   colorHex?: string;
   footprint?: number;
+  captureStatus?: LandmarkCaptureStatus;
+  shieldUntil?: number;
+  garrison?: {
+    tier: 1 | 2 | 3 | 4;
+    tierLabel: 'T1' | 'T2' | 'T3' | 'T4';
+    total: number;
+    magar: number;
+    limbu: number;
+    thakuri: number;
+  };
+  garrisonMax?: number;
 }
 
 export interface MinimapBuilding {
@@ -758,6 +782,9 @@ export interface MinimapLandmark {
   tier: 'C' | 'B' | 'A' | 'congress';
   colorHex: string;
   owner: 'neutral' | 'player' | 'enemy';
+  shieldUntil?: number;
+  garrisonTierLabel?: 'T1' | 'T2' | 'T3' | 'T4';
+  garrisonTotal?: number;
 }
 
 export interface MinimapTroop {
@@ -843,6 +870,8 @@ export interface GameSnapshot {
     capturedB: number;
     capturedA: number;
     holdsCongress: boolean;
+    totalHeld: number;
+    maxAllowed: number;
     rateBonusPct: number;
     atkBonusPct: number;
   };
@@ -910,6 +939,15 @@ export interface SavePayload {
       hp: number;
       maxHp: number;
       lastTributeAt: number;
+      shieldUntil?: number;
+      garrison?: {
+        tier: 1 | 2 | 3 | 4;
+        tierLabel: 'T1' | 'T2' | 'T3' | 'T4';
+        total: number;
+        magar: number;
+        limbu: number;
+        thakuri: number;
+      };
     }
   >;
 }

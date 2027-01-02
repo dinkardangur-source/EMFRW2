@@ -84,7 +84,7 @@ export function applyCastleSkinToGroup(
   const isDefaultClean = skin.id === 'classic_durbar' && lv === 0;
 
   root.traverse((obj) => {
-    if (obj.name === AURA_NAME || obj.parent?.name === AURA_NAME) return;
+    if (obj.name === AURA_NAME || obj.parent?.name === AURA_NAME || isBarrierChild(obj)) return;
     if (!(obj instanceof THREE.Mesh)) return;
     const rawMat = obj.material;
     if (Array.isArray(rawMat)) return;
@@ -158,4 +158,184 @@ export function updateCastleAuraGroup(root: THREE.Group, time: number): void {
     crown.position.y = baseY + Math.sin(time * 2.1) * 0.18;
     crown.rotation.z = -time * speed;
   }
+}
+
+const BARRIER_NAME = '__emfrw2_protective_barrier__';
+
+export function isBarrierChild(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (cur.name === BARRIER_NAME) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+export function ensureBarrierDome(
+  root: THREE.Group,
+  radius: number,
+  colorHex: number,
+  heightScale = 1.0,
+): THREE.Group {
+  let barrier = root.getObjectByName(BARRIER_NAME) as THREE.Group | undefined;
+  if (barrier) return barrier;
+
+  barrier = new THREE.Group();
+  barrier.name = BARRIER_NAME;
+  barrier.visible = false;
+
+  // Inner translucent glowing dome shell
+  const shellGeo = new THREE.SphereGeometry(radius, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  const shellMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.14,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const shell = new THREE.Mesh(shellGeo, shellMat);
+  shell.name = 'barrier_shell';
+  shell.scale.y = heightScale;
+  shell.renderOrder = 4;
+  barrier.add(shell);
+
+  // Subtle rotating energy lattice wireframe dome
+  const gridGeo = new THREE.SphereGeometry(radius * 1.008, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  const gridMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const grid = new THREE.Mesh(gridGeo, gridMat);
+  grid.name = 'barrier_grid';
+  grid.scale.y = heightScale;
+  grid.renderOrder = 5;
+  barrier.add(grid);
+
+  // Ground pulsing rim ring
+  const rimGeo = new THREE.TorusGeometry(radius * 0.99, Math.max(0.06, radius * 0.025), 8, 42);
+  const rimMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const rim = new THREE.Mesh(rimGeo, rimMat);
+  rim.name = 'barrier_rim';
+  rim.rotation.x = -Math.PI / 2;
+  rim.position.y = 0.16;
+  rim.renderOrder = 5;
+  barrier.add(rim);
+
+  root.add(barrier);
+  return barrier;
+}
+
+const _barrierWhite = new THREE.Color(0xffffff);
+const _barrierTempColor = new THREE.Color();
+const BARRIER_DISSOLVE_DURATION = 1.25;
+
+export function updateBarrierDome(
+  root: THREE.Group,
+  time: number,
+  active: boolean,
+  colorHex?: number,
+  dt = 0.016,
+): void {
+  const barrier = root.getObjectByName(BARRIER_NAME) as THREE.Group | undefined;
+  if (!barrier) return;
+
+  const shell = barrier.getObjectByName('barrier_shell') as THREE.Mesh | undefined;
+  const grid = barrier.getObjectByName('barrier_grid') as THREE.Mesh | undefined;
+  const rim = barrier.getObjectByName('barrier_rim') as THREE.Mesh | undefined;
+
+  const wasActive = Boolean(barrier.userData.wasActive);
+  let dissolveT = Number(barrier.userData.dissolveT || 0);
+
+  if (active) {
+    barrier.userData.wasActive = true;
+    barrier.userData.dissolveT = 0;
+    barrier.scale.setScalar(1);
+    barrier.visible = true;
+
+    const pulse = Math.sin(time * 2.2);
+    if (shell) {
+      const m = shell.material as THREE.MeshBasicMaterial;
+      if (typeof colorHex === 'number') m.color.setHex(colorHex);
+      m.opacity = 0.11 + (pulse * 0.5 + 0.5) * 0.065;
+    }
+    if (grid) {
+      const m = grid.material as THREE.MeshBasicMaterial;
+      if (typeof colorHex === 'number') m.color.setHex(colorHex);
+      m.opacity = 0.18 + (pulse * 0.5 + 0.5) * 0.1;
+      grid.rotation.y = time * 0.16;
+    }
+    if (rim) {
+      const m = rim.material as THREE.MeshBasicMaterial;
+      if (typeof colorHex === 'number') m.color.setHex(colorHex);
+      m.opacity = 0.45 + (pulse * 0.5 + 0.5) * 0.3;
+      rim.position.y = 0.14 + Math.sin(time * 1.8) * 0.04;
+    }
+    return;
+  }
+
+  // Trigger dissolve animation when transitioning from active -> inactive
+  if (wasActive) {
+    barrier.userData.wasActive = false;
+    dissolveT = 0.001;
+  }
+
+  if (dissolveT > 0) {
+    const safeDt = Math.max(0.001, Math.min(0.1, dt));
+    dissolveT = Math.min(1, dissolveT + safeDt / BARRIER_DISSOLVE_DURATION);
+    barrier.userData.dissolveT = dissolveT;
+
+    if (dissolveT >= 1) {
+      barrier.userData.dissolveT = 0;
+      barrier.visible = false;
+      barrier.scale.setScalar(1);
+      return;
+    }
+
+    const fade = 1 - dissolveT;
+    const smoothFade = fade * fade;
+    const flash = Math.sin(dissolveT * Math.PI);
+    barrier.visible = true;
+    barrier.scale.setScalar(1 + dissolveT * 0.34);
+
+    if (shell) {
+      const m = shell.material as THREE.MeshBasicMaterial;
+      if (typeof colorHex === 'number') {
+        _barrierTempColor.setHex(colorHex).lerp(_barrierWhite, flash * 0.45);
+        m.color.copy(_barrierTempColor);
+      }
+      m.opacity = (0.16 + flash * 0.18) * smoothFade;
+    }
+    if (grid) {
+      const m = grid.material as THREE.MeshBasicMaterial;
+      if (typeof colorHex === 'number') {
+        _barrierTempColor.setHex(colorHex).lerp(_barrierWhite, flash * 0.72);
+        m.color.copy(_barrierTempColor);
+      }
+      m.opacity = (0.3 + flash * 0.4) * smoothFade;
+      grid.rotation.y += safeDt * (1.2 + dissolveT * 2.4);
+    }
+    if (rim) {
+      const m = rim.material as THREE.MeshBasicMaterial;
+      if (typeof colorHex === 'number') {
+        _barrierTempColor.setHex(colorHex).lerp(_barrierWhite, flash * 0.65);
+        m.color.copy(_barrierTempColor);
+      }
+      m.opacity = 0.75 * smoothFade;
+      rim.position.y = 0.16 + dissolveT * 0.45;
+    }
+    return;
+  }
+
+  barrier.visible = false;
 }

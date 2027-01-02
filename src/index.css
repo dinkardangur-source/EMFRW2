@@ -297,6 +297,22 @@
   color:#ffeddb; white-space:nowrap; font:700 9.5px/1.2 sans-serif; text-shadow:0 1px 3px #000,0 0 3px #000;
 }
 .landmark-battle-hp { width:86px; overflow:visible; }
+.landmark-shield-tag {
+  position: absolute;
+  transform: translate(-50%, 0%);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(10, 18, 22, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.72);
+  color: #e0f2fe;
+  font: 700 10px/1.15 sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+  z-index: 2;
+}
 .monster-warning { border-color: #ffb24e; box-shadow: 0 0 7px #ff862c; }
 .monster-warning::before {
   content: attr(data-attack);
