@@ -575,6 +575,9 @@ export class RealmEngine {
   private stumpTopMat = new THREE.MeshStandardMaterial({ color: 0xc8a36c, roughness: 0.88 });
   private landmarkHitLabels=new Map<string,{el:HTMLDivElement;remaining:number}>();
   private landmarkShieldLabels = new Map<string, HTMLDivElement>();
+  private castleWorldTags = new Map<number, HTMLDivElement>();
+  private huntComboCount = 0;
+  private huntComboUntil = 0;
 
 
   private lastChunkCX = -999;
@@ -726,6 +729,7 @@ export class RealmEngine {
     this.tileReticle.rotation.x = -Math.PI / 2;
     this.tileReticle.rotation.z = Math.PI / 4;
     this.tileReticle.position.y = 0.04;
+    this.tileReticle.visible = false;
     this.scene.add(this.tileReticle);
 
     this.orderRing = new THREE.Mesh(
@@ -1827,8 +1831,28 @@ export class RealmEngine {
         this.res[k] += v;
         parts.push(`+${v} ${k}`);
       });
+      // Hunt Combo Streak: chain monster kills within 45s for +25%..+100% bonus Gold & Crystal loot!
+      const nowMs = Date.now();
+      this.huntComboCount = nowMs < this.huntComboUntil ? Math.min(5, this.huntComboCount + 1) : 1;
+      this.huntComboUntil = nowMs + 45_000;
+      if (this.huntComboCount >= 2) {
+        const bonusPct = (this.huntComboCount - 1) * 25;
+        const bonusGold = Math.max(15, Math.round(((m.reward.gold || 20) * bonusPct) / 100));
+        const bonusCrystal = Math.max(2, Math.round(((m.reward.crystal || 3) * bonusPct) / 100) + this.huntComboCount);
+        this.res.gold += bonusGold;
+        this.res.crystal += bonusCrystal;
+        this.spawnBurst(m.x, Math.max(1.2, mScale * 0.8), m.z, 0xfacc15, 22);
+        this.addFloatText(
+          m.x,
+          Math.max(2.1, mScale * 1.2 + 1.3),
+          m.z,
+          `🔥 x${this.huntComboCount} COMBO! +${bonusGold}G +${bonusCrystal}C`,
+          '#fde047',
+        );
+      }
       this.addFloatText(m.x, Math.max(1.5, mScale * 1.1 + 0.8), m.z, parts.join(' '), '#ffd166');
       this.scheduleSave();
+      this.emitSnapshot();
     }
     if (this.selected?.kind === 'monster' && this.selected.ref === m) this.selected = null;
     this.monsters.splice(i, 1);
@@ -5775,6 +5799,15 @@ export class RealmEngine {
           atkBonusPct: b.atkBonusPct,
         };
       })(),
+      huntCombo: (() => {
+        const remMs = this.huntComboUntil - Date.now();
+        if (this.huntComboCount < 2 || remMs <= 0) return null;
+        return {
+          count: this.huntComboCount,
+          remainingSec: Math.ceil(remMs / 1000),
+          bonusPct: (this.huntComboCount - 1) * 25,
+        };
+      })(),
     });
   }
 
@@ -6271,7 +6304,7 @@ export class RealmEngine {
     this.routeGroup.visible = !inKingdom;
     this.fxGroup.visible = !inKingdom;
     this.kingdomEffects.group.visible = inKingdom;
-    this.tileReticle.visible = !inKingdom;
+    this.tileReticle.visible = false;
     this.orderRing.visible = !inKingdom;
     const wallNow = Date.now();
     const castleShieldActive = isShieldActive(this.castleShieldUntil, wallNow);
@@ -7669,7 +7702,7 @@ export class RealmEngine {
       react(m.mesh,m.type==='dragon'?.75:1);
       const dist=Math.hypot(m.x-this.camTarget.x,m.z-this.camTarget.z);
       const showTag=!inKingdom&&((this.camDist<38&&dist<30)||m.hp<m.maxHp||!!m.strikeTarget);
-      this.updateCombatHP(m.hpEl,m.hp,m.maxHp,m.x,m.flying?3.25:1.9,m.z,showTag);
+      this.updateCombatHP(m.hpEl,m.hp,m.maxHp,m.x+0.42,0,m.z+0.42,showTag);
     }
 
     // Pooled World Map Resource Deposit tags (Name + Lv + remaining/limit bar & count)
@@ -7736,12 +7769,12 @@ export class RealmEngine {
       const vh = window.innerHeight;
       for (let i = 0; i < candidates.length && tagUsed < POOL_MAX; i++) {
         const r = candidates[i].node;
-        const scr = this.projectToScreen(r.tx + 0.5, 1.38, r.ty + 0.5);
+        const scr = this.projectToScreen(r.tx + 0.5 + 0.42, 0, r.ty + 0.5 + 0.42);
         if (!scr || scr.x < -50 || scr.x > vw + 50 || scr.y < 36 || scr.y > vh - 40) continue;
         const slot = this.resourceTagPool[tagUsed++];
         slot.el.style.display = 'flex';
         slot.el.style.left = `${scr.x}px`;
-        slot.el.style.top = `${scr.y}px`;
+        slot.el.style.top = `${scr.y + 4}px`;
         const label = resLabels[r.kind] || r.resType.charAt(0).toUpperCase() + r.resType.slice(1);
         slot.labelEl.textContent = `Lv.${r.level} ${label}`;
         slot.fillEl.style.width = `${Math.max(0, Math.min(100, (r.remaining / Math.max(1, r.amt)) * 100))}%`;
@@ -7837,7 +7870,55 @@ export class RealmEngine {
     for(const [id,h] of this.landmarkHitLabels){
       h.remaining-=dt;const d=this.worldLandmarkDefs.find(v=>v.id===id),st=this.worldLandmarkStates[id];
       if(h.remaining<=0||!d||!st){h.el.remove();this.landmarkHitLabels.delete(id);continue;}
-      this.updateCombatHP(h.el,st.hp,st.maxHp,d.tx+.5,d.tier==='congress'?9.5:4.5,d.ty+.5,!inKingdom,st.owner==='player'?'#55d69a':d.colorHex);
+      const off=d.tier==='congress'?4.3:d.tier==='A'?2.45:d.tier==='B'?2.15:1.75;
+      this.updateCombatHP(h.el,st.hp,st.maxHp,d.tx+.5+off*.7,0,d.ty+.5+off*.7,!inKingdom,st.owner==='player'?'#55d69a':d.colorHex);
+    }
+
+    // World Map Player Castle Tag positioned cleanly BELOW the Royal Castle base
+    const seenCastleIds = new Set<number>();
+    if (!inKingdom) {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      for (const b of this.buildings) {
+        if (b.isEnemy || b.type !== 'citadel') continue;
+        seenCastleIds.add(b.id);
+        let el = this.castleWorldTags.get(b.id);
+        const scr = this.projectToScreen(b.x + 1.15, 0, b.z + 1.15);
+        const inBounds = scr && scr.x >= -80 && scr.x <= vw + 80 && scr.y >= 16 && scr.y <= vh - 36;
+        if (scr && inBounds) {
+          if (!el) {
+            el = document.createElement('div');
+            el.className = 'castle-world-tag';
+            this.fxLayer.appendChild(el);
+            this.castleWorldTags.set(b.id, el);
+          }
+          el.style.display = 'block';
+          el.style.left = `${scr.x}px`;
+          el.style.top = `${scr.y + 8}px`;
+          if (castleShieldActive) {
+            const remLabel = formatShieldDuration(this.castleShieldUntil - wallNow);
+            el.style.borderColor = '#34d399';
+            el.style.color = '#d1fae5';
+            el.textContent = `Castle Lv.${b.level} · 🛡 ${remLabel}`;
+          } else {
+            el.style.borderColor = 'rgba(250, 204, 21, 0.8)';
+            el.style.color = '#ffe49c';
+            el.textContent = `Castle Lv.${b.level} · Open`;
+          }
+        } else if (el) {
+          el.style.display = 'none';
+        }
+      }
+    }
+    for (const [id, el] of this.castleWorldTags.entries()) {
+      if (!seenCastleIds.has(id)) {
+        if (inKingdom) {
+          el.style.display = 'none';
+        } else {
+          el.remove();
+          this.castleWorldTags.delete(id);
+        }
+      }
     }
 
     // 8. Bounded GPU-instanced sparks, pulses, and camera-facing dust/smoke plumes.
@@ -7907,6 +7988,8 @@ export class RealmEngine {
     this.landmarkHitLabels.forEach(h=>h.el.remove());this.landmarkHitLabels.clear();
     this.landmarkShieldLabels.forEach((el) => el.remove());
     this.landmarkShieldLabels.clear();
+    this.castleWorldTags.forEach((el) => el.remove());
+    this.castleWorldTags.clear();
     this.impactReactions.clear();this.fallenVisuals.length=0;
     this.kingdomLabelEls.forEach((el) => el.remove());
     this.kingdomLabelEls.clear();

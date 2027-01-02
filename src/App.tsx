@@ -16,6 +16,14 @@ import { SaveModal } from './components/SaveModal';
 import { SearchPanel } from './components/SearchPanel';
 import { TopBar } from './components/TopBar';
 import { WorldAtlasPanel } from './components/WorldAtlasPanel';
+import {
+  LuckyWheelModal,
+  LuckyWheelState,
+  WheelPrize,
+  getAvailableSpins,
+  readLuckyWheelState,
+  writeLuckyWheelState,
+} from './components/LuckyWheelModal';
 import { BuildingModalId } from './components/KingdomPanel';
 import { ResearchLabModal } from './components/dashboards/ResearchLabModal';
 import { StorageHouseModal } from './components/dashboards/StorageHouseModal';
@@ -268,6 +276,8 @@ export default function App() {
   const [showChat, setShowChat] = useState(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
   const [showWorldAtlas, setShowWorldAtlas] = useState(false);
+  const [showWheel, setShowWheel] = useState(false);
+  const [wheelState, setWheelState] = useState<LuckyWheelState>(() => readLuckyWheelState());
   const [previewTroop, setPreviewTroop] = useState<'magar' | 'limbu' | 'thakuri' | null>(null);
   const [activeModal, setActiveModal] = useState<BuildingModalId | null>(null);
   const [castleModalTab, setCastleModalTab] = useState<CastleModalTab | null>(null);
@@ -363,6 +373,7 @@ export default function App() {
     setShowDashboard(false);
     setShowRanking(false);
     setShowRewards(false);
+    setShowWheel(false);
     setShowSaveModal(false);
     setPreviewTroop(null);
     setActiveModal(null);
@@ -1914,6 +1925,12 @@ export default function App() {
               setShowRewards(next);
             }}
             rewardsReadyCount={rewardsReadyCount}
+            onOpenWheel={() => {
+              const next = !showWheel;
+              closeAllOverlays();
+              setShowWheel(next);
+            }}
+            wheelSpinsReady={getAvailableSpins(wheelState, snap.kills).totalAvailable}
             rulerName={dash.profile.rulerName}
             rulerEmblem={dash.profile.avatarEmblem}
             courtOpen={showDashboard}
@@ -2446,6 +2463,39 @@ export default function App() {
               onUpgradeCastle={() => engineRef.current?.upgradeKingdomCastle()}
               onClose={() => setCastleModalTab(null)}
             />
+          )}
+          {showWheel && (
+            <LuckyWheelModal
+              wheelState={wheelState}
+              kills={snap.kills}
+              onSpinComplete={(prize: WheelPrize, _usedFree: boolean, nextState: LuckyWheelState) => {
+                setWheelState(nextState);
+                writeLuckyWheelState(nextState);
+                engineRef.current?.grantRewardBundle(prize.bundle, prize.isJackpot ? 'ROYAL JACKPOT!' : prize.label);
+                showToast(
+                  prize.isJackpot
+                    ? `ROYAL JACKPOT! Won ${prize.label}!`
+                    : `Fortune Wheel Prize: ${prize.label}!`,
+                );
+              }}
+              onClose={() => setShowWheel(false)}
+            />
+          )}
+          {snap.huntCombo && snap.huntCombo.count >= 2 && (
+            <div
+              className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-none flex items-center gap-2 rounded-full bg-[#241106]/92 border border-[#facc15]/80 px-3 py-1 shadow-[0_6px_20px_rgba(245,158,11,0.4)]"
+              style={{ top: 'max(54px, calc(env(safe-area-inset-top) + 48px))' }}
+            >
+              <span className="text-[11px] font-display font-bold text-[#fde047] whitespace-nowrap">
+                🔥 x{snap.huntCombo.count} HUNT COMBO
+              </span>
+              <span className="text-[10px] font-mono-num font-bold text-emerald-300 whitespace-nowrap">
+                +{snap.huntCombo.bonusPct}% Loot
+              </span>
+              <span className="text-[10px] font-mono-num text-amber-200/90 whitespace-nowrap">
+                {snap.huntCombo.remainingSec}s
+              </span>
+            </div>
           )}
         </>
       )}

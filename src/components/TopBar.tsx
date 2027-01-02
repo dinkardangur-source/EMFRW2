@@ -9,6 +9,7 @@ import {
   Navigation,
   Pickaxe,
   Plus,
+  Sparkles,
   Swords,
   Tag,
 } from 'lucide-react';
@@ -26,6 +27,8 @@ interface TopBarProps {
   onOpenRanking: () => void;
   onOpenRewards: () => void;
   rewardsReadyCount: number;
+  onOpenWheel?: () => void;
+  wheelSpinsReady?: number;
   rulerName: string;
   rulerEmblem?: RoyalEmblem;
   courtOpen?: boolean;
@@ -76,6 +79,8 @@ export function TopBar({
   onOpenRanking,
   onOpenRewards,
   rewardsReadyCount,
+  onOpenWheel,
+  wheelSpinsReady,
   rulerName,
   rulerEmblem, courtOpen, onOpenCourt,
   rulerLevel,
@@ -377,6 +382,23 @@ export function TopBar({
             </span>
           )}
         </button>
+
+        {onOpenWheel && (
+          <button
+            type="button"
+            onClick={() => { sfx.init(); onOpenWheel(); }}
+            className="relative ornate-btn rounded-lg px-1.5 py-1 min-w-[42px] flex flex-col items-center justify-center gap-0.5 leading-none whitespace-nowrap shrink-0 cursor-pointer"
+            title="Spin Royal Fortune Wheel for Gold, Resources & Crystals"
+          >
+            <Sparkles className="w-[21px] h-[21px] text-[#fde047]" />
+            <span className="text-[8.5px] font-bold text-[#fef08a]">Wheel</span>
+            {(wheelSpinsReady ?? 0) > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#be123c] border border-[#fde047] font-mono-num text-[8px] font-bold text-[#fef08a] flex items-center justify-center">
+                {wheelSpinsReady}
+              </span>
+            )}
+          </button>
+        )}
 
         {/* Army & Combat Quick-Read Chip (compact stacked) */}
         <div

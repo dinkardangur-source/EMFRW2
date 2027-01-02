@@ -875,6 +875,11 @@ export interface GameSnapshot {
     rateBonusPct: number;
     atkBonusPct: number;
   };
+  huntCombo?: {
+    count: number;
+    remainingSec: number;
+    bonusPct: number;
+  } | null;
 }
 
 export interface SettingsSaveData {

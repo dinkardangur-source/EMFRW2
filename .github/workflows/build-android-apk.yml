@@ -22,10 +22,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
-            echo "::error::Configure the four permanent Android signing secrets before building."
+          MISSING=""
+          [ -z "$KEYSTORE_B64" ] && MISSING="${MISSING} ANDROID_KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASS" ] && MISSING="${MISSING} ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && MISSING="${MISSING} ANDROID_KEY_ALIAS"
+          [ -z "$KEY_PASS" ] && MISSING="${MISSING} ANDROID_KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Actions secrets:${MISSING}"
+            echo "::error::Add them under Repository Settings -> Secrets and variables -> Actions -> New repository secret."
+            echo "::error::Note: After creating a permanent keystore (emfrw2-release.jks), base64-encode it with 'base64 -w 0 emfrw2-release.jks' for ANDROID_KEYSTORE_BASE64."
             exit 1
           fi
+          echo "All four permanent Android signing secrets are configured."
 
       - name: Checkout repository
         uses: actions/checkout@v4

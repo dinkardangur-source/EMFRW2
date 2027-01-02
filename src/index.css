@@ -265,12 +265,12 @@
   content: attr(data-level);
   position: absolute;
   left: 50%;
-  bottom: 8px;
+  top: 9px;
   transform: translateX(-50%);
-  padding: 1px 4px;
+  padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(20, 13, 8, 0.88);
-  border: 1px solid rgba(250, 204, 21, 0.5);
+  background: rgba(20, 13, 8, 0.9);
+  border: 1px solid rgba(250, 204, 21, 0.55);
   font: 700 8.5px/1.15 sans-serif;
   font-variant-numeric: tabular-nums;
   color: #fef3c7;
@@ -280,7 +280,7 @@
 .monster-hp::after {
   content: attr(data-health);
   position: absolute;
-  top: 7px;
+  top: 25px;
   left: 50%;
   transform: translateX(-50%);
   font: 700 8.5px/1.1 sans-serif;
@@ -313,6 +313,22 @@
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
   z-index: 2;
 }
+.castle-world-tag {
+  position: absolute;
+  transform: translate(-50%, 0%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(20, 13, 8, 0.92);
+  border: 1px solid rgba(250, 204, 21, 0.8);
+  color: #ffe49c;
+  font: 700 10px/1.2 sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.75);
+  z-index: 3;
+}
 .monster-warning { border-color: #ffb24e; box-shadow: 0 0 7px #ff862c; }
 .monster-warning::before {
   content: attr(data-attack);
@@ -325,7 +341,7 @@
 .world-res-tag {
   position: absolute;
   width: 72px;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, 0%);
   pointer-events: none;
   display: none;
   flex-direction: column;
