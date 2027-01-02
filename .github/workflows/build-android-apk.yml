@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -759,7 +759,7 @@ jobs:
             echo "## Verified EMFRW2 APK (${{ steps.ver.outputs.tag }})"
             echo "- Certificate SHA-256: $ACTUAL_SHA"
             echo "- Permanent GitHub Secrets signer verified."
-            echo "- Artifact only; public promotion requires separate review."
+            echo "- Ready to publish EMFRW2-release.apk, EMFRW2-web.zip, and version.json to GitHub Releases."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove temporary signing material
@@ -773,7 +773,7 @@ jobs:
           APK_BYTES="$(stat -c%s "${APK_FILE}" 2>/dev/null || echo 0)"
           OTA_BYTES="$(stat -c%s "EMFRW2-web.zip" 2>/dev/null || echo 0)"
           if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
-            NOTES="EMFRW2 signed release APK build #${{ github.run_number }} — Developed by Dinkar."
+            NOTES="EMFRW2 signed release APK + in-game OTA update build #${{ github.run_number }} — Developed by Dinkar."
           else
             NOTES="EMFRW2 debug test APK build #${{ github.run_number }} (permanent signing secrets missing) — Developed by Dinkar."
           fi
@@ -786,7 +786,7 @@ jobs:
             "tag": "${{ steps.ver.outputs.tag }}",
             "build": ${{ github.run_number }},
             "signed": ${{ steps.sign.outputs.signed }},
-            "otaEnabled": false,
+            "otaEnabled": ${{ steps.sign.outputs.signed }},
             "builtAt": "${{ steps.ver.outputs.built_at }}",
             "repo": "${{ github.repository }}",
             "apkFile": "${APK_FILE}",
@@ -811,4 +811,33 @@ jobs:
             version.json
           retention-days: 90
 
-      # Deliberately build artifact only pending save-migration and OTA authenticity review.
+      - name: Publish GitHub Release (signed builds only)
+        if: steps.sign.outputs.signed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+          BUILD_NUM: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          NOTES="EMFRW2 ${TAG} (build #${BUILD_NUM}) — Signed Release APK + live in-game OTA update bundle. Developed by Dinkar."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" EMFRW2-release.apk EMFRW2-web.zip version.json --clobber
+          else
+            gh release create "$TAG" \
+              EMFRW2-release.apk \
+              EMFRW2-web.zip \
+              version.json \
+              --target "$COMMIT_SHA" \
+              --title "EMFRW2 ${TAG}" \
+              --notes "$NOTES" \
+              --latest
+          fi
+          echo "Published GitHub Release ${TAG} with EMFRW2-release.apk, EMFRW2-web.zip, and version.json."
+          {
+            echo "## Published Release ${TAG}"
+            echo "- Release URL: https://github.com/${{ github.repository }}/releases/tag/${TAG}"
+            echo "- Assets: \`EMFRW2-release.apk\`, \`EMFRW2-web.zip\`, \`version.json\`"
+            echo "- In-game OTA & APK auto-update enabled."
+          } >> "$GITHUB_STEP_SUMMARY"
