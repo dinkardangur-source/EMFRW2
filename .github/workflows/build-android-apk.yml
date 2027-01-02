@@ -14,7 +14,8 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Require permanent signing credentials before build
+      - name: Check permanent signing credentials
+        id: check_secrets
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -28,12 +29,23 @@ jobs:
           [ -z "$KEY_ALIAS" ] && MISSING="${MISSING} ANDROID_KEY_ALIAS"
           [ -z "$KEY_PASS" ] && MISSING="${MISSING} ANDROID_KEY_PASSWORD"
           if [ -n "$MISSING" ]; then
-            echo "::error::Missing required GitHub Actions secrets:${MISSING}"
-            echo "::error::Add them under Repository Settings -> Secrets and variables -> Actions -> New repository secret."
-            echo "::error::Note: After creating a permanent keystore (emfrw2-release.jks), base64-encode it with 'base64 -w 0 emfrw2-release.jks' for ANDROID_KEYSTORE_BASE64."
-            exit 1
+            echo "has_all=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Missing GitHub Actions secrets:${MISSING}. Building EMFRW2-debug.apk test artifact instead of a signed release APK."
+            echo "::warning::To build permanently signed EMFRW2-release.apk, add all four secrets under Repository Settings -> Secrets and variables -> Actions."
+            {
+              echo "## Signing Secrets Missing — Built Debug Test Artifact"
+              echo "Missing secrets:\`${MISSING}\`"
+              echo ""
+              echo "To build a permanently signed \`EMFRW2-release.apk\`, add these four secrets under **Settings → Secrets and variables → Actions → New repository secret**:"
+              echo "- \`ANDROID_KEYSTORE_BASE64\`"
+              echo "- \`ANDROID_KEYSTORE_PASSWORD\`"
+              echo "- \`ANDROID_KEY_ALIAS\`"
+              echo "- \`ANDROID_KEY_PASSWORD\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "has_all=true" >> "$GITHUB_OUTPUT"
+            echo "All four permanent Android signing secrets are configured."
           fi
-          echo "All four permanent Android signing secrets are configured."
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -646,7 +658,7 @@ jobs:
           }
           EOF
 
-      - name: Configure permanent release signing key
+      - name: Configure permanent release signing key (or debug fallback)
         id: sign
         shell: bash
         env:
@@ -659,13 +671,16 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
-            echo "::error::Permanent release signing requires all four ANDROID_KEYSTORE_* / ANDROID_KEY_* GitHub Actions secrets. No fallback key will be generated."
-            exit 1
-          fi
           GRADLE_FILE="android/app/build.gradle"
           sed -i "s/versionCode [0-9]\\+/versionCode ${VERSION_CODE}/" "$GRADLE_FILE"
           sed -i "s/versionName \"[^\"]*\"/versionName \"${VERSION_NAME}\"/" "$GRADLE_FILE"
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "expected_sha=" >> "$GITHUB_OUTPUT"
+            echo "apk_file=EMFRW2-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "Proceeding with unsigned/debug test APK (EMFRW2-debug.apk) because permanent signing secrets are not yet configured."
+            exit 0
+          fi
           printf '%s' "$KEYSTORE_B64" | base64 --decode > android/app/release.keystore
           keytool -exportcert -keystore android/app/release.keystore -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASS > "$RUNNER_TEMP/emfrw2-signer.der"
           EXPECTED_SHA="$(sha256sum "$RUNNER_TEMP/emfrw2-signer.der" | cut -d' ' -f1)"
@@ -701,6 +716,7 @@ jobs:
           echo "apk_file=EMFRW2-release.apk" >> "$GITHUB_OUTPUT"
 
       - name: Build signed Release APK
+        if: steps.sign.outputs.signed == 'true'
         working-directory: android
         env:
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -712,7 +728,17 @@ jobs:
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk ../EMFRW2-release.apk
 
+      - name: Build Debug Test APK (permanent signing secrets missing)
+        if: steps.sign.outputs.signed != 'true'
+        working-directory: android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../EMFRW2-debug.apk
+
       - name: Verify APK signature and expected permanent certificate
+        if: steps.sign.outputs.signed == 'true'
         shell: bash
         env:
           EXPECTED_SHA: ${{ steps.sign.outputs.expected_sha }}
@@ -746,6 +772,11 @@ jobs:
           APK_FILE="${{ steps.sign.outputs.apk_file }}"
           APK_BYTES="$(stat -c%s "${APK_FILE}" 2>/dev/null || echo 0)"
           OTA_BYTES="$(stat -c%s "EMFRW2-web.zip" 2>/dev/null || echo 0)"
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            NOTES="EMFRW2 signed release APK build #${{ github.run_number }} — Developed by Dinkar."
+          else
+            NOTES="EMFRW2 debug test APK build #${{ github.run_number }} (permanent signing secrets missing) — Developed by Dinkar."
+          fi
           cat > version.json <<EOF
           {
             "appName": "EMFRW2 — Empire of the Rising Towers",
@@ -754,7 +785,7 @@ jobs:
             "versionCode": ${{ steps.ver.outputs.version_code }},
             "tag": "${{ steps.ver.outputs.tag }}",
             "build": ${{ github.run_number }},
-            "signed": true,
+            "signed": ${{ steps.sign.outputs.signed }},
             "otaEnabled": false,
             "builtAt": "${{ steps.ver.outputs.built_at }}",
             "repo": "${{ github.repository }}",
@@ -765,7 +796,7 @@ jobs:
             "webBundleSizeBytes": ${OTA_BYTES},
             "webBundleUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/EMFRW2-web.zip",
             "releaseUrl": "https://github.com/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}",
-            "notes": "EMFRW2 signed APK + live in-game OTA update build #${{ github.run_number }} — Developed by Dinkar."
+            "notes": "${NOTES}"
           }
           EOF
           cat version.json
