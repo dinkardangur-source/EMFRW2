@@ -681,8 +681,43 @@ jobs:
             echo "Proceeding with unsigned/debug test APK (EMFRW2-debug.apk) because permanent signing secrets are not yet configured."
             exit 0
           fi
-          printf '%s' "$KEYSTORE_B64" | base64 --decode > android/app/release.keystore
-          keytool -exportcert -keystore android/app/release.keystore -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASS > "$RUNNER_TEMP/emfrw2-signer.der"
+          python3 - <<'PYEOF'
+          import base64, binascii, os, re, sys
+
+          raw = os.environ.get("KEYSTORE_B64", "")
+          cleaned = raw.replace("\ufeff", "").strip()
+          if (cleaned.startswith('"') and cleaned.endswith('"')) or (cleaned.startswith("'") and cleaned.endswith("'")):
+              cleaned = cleaned[1:-1].strip()
+          if ";base64," in cleaned[:80]:
+              cleaned = cleaned.split(";base64,", 1)[1]
+          # Strip all spaces, tabs, CR, LF (handles terminal line wraps & Windows copy/paste)
+          cleaned = re.sub(r"\s+", "", cleaned)
+          # Normalize URL-safe base64 if used
+          cleaned = cleaned.replace("-", "+").replace("_", "/")
+          # Remove stray padding and re-pad properly
+          cleaned_no_pad = cleaned.rstrip("=")
+          rem = len(cleaned_no_pad) % 4
+          if rem == 1:
+              print(f"::error::ANDROID_KEYSTORE_BASE64 is invalid (length {len(cleaned)} chars). Re-run 'base64 -w 0 emfrw2-release.jks' and paste the FULL single-line output into ANDROID_KEYSTORE_BASE64.", file=sys.stderr)
+              sys.exit(1)
+          padded = cleaned_no_pad + ("=" * ((4 - rem) % 4))
+          try:
+              data = base64.b64decode(padded, validate=True)
+          except (binascii.Error, ValueError) as exc:
+              print(f"::error::ANDROID_KEYSTORE_BASE64 could not be decoded ({exc}; cleaned length {len(cleaned)} chars). Make sure you copied the ENTIRE output of 'base64 -w 0 emfrw2-release.jks' (not the filename or password).", file=sys.stderr)
+              sys.exit(1)
+          if len(data) < 100:
+              print(f"::error::Decoded keystore is too small ({len(data)} bytes). ANDROID_KEYSTORE_BASE64 must be the full base64-encoded emfrw2-release.jks file (usually 2,000-4,000 bytes).", file=sys.stderr)
+              sys.exit(1)
+          out_path = "android/app/release.keystore"
+          with open(out_path, "wb") as f:
+              f.write(data)
+          print(f"Decoded release.keystore successfully ({len(data)} bytes).")
+          PYEOF
+          if ! keytool -exportcert -keystore android/app/release.keystore -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASS > "$RUNNER_TEMP/emfrw2-signer.der"; then
+            echo "::error::keytool could not open android/app/release.keystore. Check that ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS match your emfrw2-release.jks file."
+            exit 1
+          fi
           EXPECTED_SHA="$(sha256sum "$RUNNER_TEMP/emfrw2-signer.der" | cut -d' ' -f1)"
           if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]]; then
             echo "::error::Cannot determine permanent signing certificate."
@@ -811,33 +846,40 @@ jobs:
             version.json
           retention-days: 90
 
-      - name: Publish GitHub Release (signed builds only)
-        if: steps.sign.outputs.signed == 'true'
+      - name: Publish GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
           COMMIT_SHA: ${{ github.sha }}
           BUILD_NUM: ${{ github.run_number }}
+          APK_FILE: ${{ steps.sign.outputs.apk_file }}
+          IS_SIGNED: ${{ steps.sign.outputs.signed }}
         run: |
           set -euo pipefail
-          NOTES="EMFRW2 ${TAG} (build #${BUILD_NUM}) — Signed Release APK + live in-game OTA update bundle. Developed by Dinkar."
+          if [ "$IS_SIGNED" = "true" ]; then
+            TITLE="EMFRW2 ${TAG}"
+            NOTES="EMFRW2 ${TAG} (build #${BUILD_NUM}) — Signed Release APK + live in-game OTA update bundle. Developed by Dinkar."
+          else
+            TITLE="EMFRW2 ${TAG} (Debug APK)"
+            NOTES="EMFRW2 ${TAG} (build #${BUILD_NUM}) — Debug test APK (no permanent signing secrets configured). If Android says package conflicts with an existing build, uninstall the old APK once before installing this one. Developed by Dinkar."
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" EMFRW2-release.apk EMFRW2-web.zip version.json --clobber
+            gh release upload "$TAG" "$APK_FILE" EMFRW2-web.zip version.json --clobber
           else
             gh release create "$TAG" \
-              EMFRW2-release.apk \
+              "$APK_FILE" \
               EMFRW2-web.zip \
               version.json \
               --target "$COMMIT_SHA" \
-              --title "EMFRW2 ${TAG}" \
+              --title "$TITLE" \
               --notes "$NOTES" \
               --latest
           fi
-          echo "Published GitHub Release ${TAG} with EMFRW2-release.apk, EMFRW2-web.zip, and version.json."
+          echo "Published GitHub Release ${TAG} with ${APK_FILE}, EMFRW2-web.zip, and version.json."
           {
             echo "## Published Release ${TAG}"
             echo "- Release URL: https://github.com/${{ github.repository }}/releases/tag/${TAG}"
-            echo "- Assets: \`EMFRW2-release.apk\`, \`EMFRW2-web.zip\`, \`version.json\`"
-            echo "- In-game OTA & APK auto-update enabled."
+            echo "- Assets: \`${APK_FILE}\`, \`EMFRW2-web.zip\`, \`version.json\`"
+            echo "- Signed release: \`${IS_SIGNED}\`"
           } >> "$GITHUB_STEP_SUMMARY"
